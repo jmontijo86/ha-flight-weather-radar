@@ -184,6 +184,7 @@
       <div class="floating-bar">
         <button class="tbtn" id="btnRange">35mi</button>
         <button class="tbtn active" id="btnMap">MAP</button>
+        <button class="tbtn active" id="btnAirports">APT</button>
         <button class="tbtn active" id="btnWx">WX</button>
         <button class="tbtn active" id="btnSweep">SWP</button>
         <button class="tbtn" id="btnTheme">THM</button>
@@ -330,6 +331,7 @@
         theme: params.get("theme") ?? saved.theme ?? "modern",
         showWx: true,
         showSweep: true,
+        showAirports: true,
         dimmed: false,
         aircraft: [],
         trails: new Map(),
@@ -344,6 +346,95 @@
         wxCache: new Map(),
         demoPlanes: null,
       };
+
+      const DEFAULT_US_AIRPORTS = [
+        { code: "ATL", name: "Hartsfield-Jackson Atlanta Intl", lat: 33.6367, lon: -84.4281, tower: true, major: true },
+        { code: "AUS", name: "Austin-Bergstrom Intl", lat: 30.1945, lon: -97.6699, tower: true, major: true },
+        { code: "BNA", name: "Nashville Intl", lat: 36.1245, lon: -86.6782, tower: true, major: true },
+        { code: "BOS", name: "Boston Logan Intl", lat: 42.3656, lon: -71.0096, tower: true, major: true },
+        { code: "BWI", name: "Baltimore/Washington Intl", lat: 39.1754, lon: -76.6683, tower: true, major: true },
+        { code: "CLT", name: "Charlotte Douglas Intl", lat: 35.2140, lon: -80.9431, tower: true, major: true },
+        { code: "DCA", name: "Reagan National", lat: 38.8512, lon: -77.0402, tower: true, major: true },
+        { code: "DEN", name: "Denver Intl", lat: 39.8561, lon: -104.6737, tower: true, major: true },
+        { code: "DFW", name: "Dallas/Fort Worth Intl", lat: 32.8998, lon: -97.0403, tower: true, major: true },
+        { code: "DTW", name: "Detroit Metro", lat: 42.2124, lon: -83.3534, tower: true, major: true },
+        { code: "EWR", name: "Newark Liberty Intl", lat: 40.6895, lon: -74.1745, tower: true, major: true },
+        { code: "IAD", name: "Washington Dulles Intl", lat: 38.9531, lon: -77.4565, tower: true, major: true },
+        { code: "IAH", name: "Houston Bush Intercontinental", lat: 29.9902, lon: -95.3368, tower: true, major: true },
+        { code: "IND", name: "Indianapolis Intl", lat: 39.7173, lon: -86.2944, tower: true, major: true },
+        { code: "JFK", name: "John F. Kennedy Intl", lat: 40.6413, lon: -73.7781, tower: true, major: true },
+        { code: "LAS", name: "Harry Reid Intl", lat: 36.0840, lon: -115.1537, tower: true, major: true },
+        { code: "LAX", name: "Los Angeles Intl", lat: 33.9416, lon: -118.4085, tower: true, major: true },
+        { code: "LGA", name: "LaGuardia", lat: 40.7769, lon: -73.8740, tower: true, major: true },
+        { code: "MCI", name: "Kansas City Intl", lat: 39.2976, lon: -94.7139, tower: true, major: true },
+        { code: "MCO", name: "Orlando Intl", lat: 28.4312, lon: -81.3081, tower: true, major: true },
+        { code: "MDW", name: "Chicago Midway Intl", lat: 41.7868, lon: -87.7522, tower: true, major: true },
+        { code: "MIA", name: "Miami Intl", lat: 25.7959, lon: -80.2870, tower: true, major: true },
+        { code: "MKE", name: "Milwaukee Mitchell Intl", lat: 42.9469, lon: -87.8971, tower: true, major: true },
+        { code: "MSP", name: "Minneapolis-St. Paul Intl", lat: 44.8848, lon: -93.2223, tower: true, major: true },
+        { code: "ORD", name: "Chicago O'Hare Intl", lat: 41.9769, lon: -87.9081, tower: true, major: true },
+        { code: "PDX", name: "Portland Intl", lat: 45.5898, lon: -122.5951, tower: true, major: true },
+        { code: "PHL", name: "Philadelphia Intl", lat: 39.8744, lon: -75.2424, tower: true, major: true },
+        { code: "PHX", name: "Phoenix Sky Harbor Intl", lat: 33.4373, lon: -112.0078, tower: true, major: true },
+        { code: "SAN", name: "San Diego Intl", lat: 32.7338, lon: -117.1933, tower: true, major: true },
+        { code: "SEA", name: "Seattle-Tacoma Intl", lat: 47.4502, lon: -122.3088, tower: true, major: true },
+        { code: "SFO", name: "San Francisco Intl", lat: 37.6213, lon: -122.3790, tower: true, major: true },
+        { code: "SLC", name: "Salt Lake City Intl", lat: 40.7899, lon: -111.9791, tower: true, major: true },
+        { code: "STL", name: "St. Louis Lambert Intl", lat: 38.7487, lon: -90.3700, tower: true, major: true },
+        { code: "TPA", name: "Tampa Intl", lat: 27.9755, lon: -82.5332, tower: true, major: true },
+      ];
+
+      function drawAirportMarker(x, y, apt) {
+        const isMajor = Boolean(apt.major);
+        const isTower = Boolean(apt.tower || isMajor);
+        const col =
+          state.theme === "atc"
+            ? (isTower ? "#86efac" : "#4ade80")
+            : state.theme === "amber"
+            ? (isTower ? "#fde047" : "#fb923c")
+            : isMajor ? "#38bdf8" : isTower ? "#60a5fa" : "#e879f9";
+        const r = isMajor ? 6.5 : isTower ? 5.0 : 4.2;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = "rgba(4, 8, 16, 0.78)";
+        ctx.beginPath(); ctx.arc(0, 0, r + 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isMajor ? 1.8 : 1.4;
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+        if (isTower) {
+          const tOut = r + 2.5;
+          ctx.lineWidth = isMajor ? 1.5 : 1.2;
+          ctx.beginPath();
+          ctx.moveTo(0, -r); ctx.lineTo(0, -tOut);
+          ctx.moveTo(0, r); ctx.lineTo(0, tOut);
+          ctx.moveTo(-r, 0); ctx.lineTo(-tOut, 0);
+          ctx.moveTo(r, 0); ctx.lineTo(tOut, 0);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = isMajor ? "#ffffff" : col;
+        ctx.lineWidth = isMajor ? 1.4 : 1.1;
+        const rw = r * 0.62;
+        ctx.beginPath();
+        ctx.moveTo(-rw, -rw * 0.35); ctx.lineTo(rw, rw * 0.35);
+        if (isMajor) { ctx.moveTo(rw * 0.25, -rw); ctx.lineTo(-rw * 0.25, rw); }
+        ctx.stroke();
+        const code = String(apt.code || "").toUpperCase();
+        if (code) {
+          ctx.font = isMajor ? "800 10px ui-monospace, monospace" : "700 9px ui-monospace, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          const tw = ctx.measureText(code).width;
+          const py = r + 3.5;
+          ctx.fillStyle = "rgba(4, 8, 16, 0.84)";
+          ctx.fillRect(-tw / 2 - 3, py - 1, tw + 6, isMajor ? 12 : 11);
+          ctx.strokeStyle = isMajor ? col : "rgba(148, 163, 184, 0.3)";
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(-tw / 2 - 3, py - 1, tw + 6, isMajor ? 12 : 11);
+          ctx.fillStyle = isMajor ? "#ffffff" : col;
+          ctx.fillText(code, 0, py + 0.5);
+        }
+        ctx.restore();
+      }
 
       const canvas = document.getElementById("radar");
       const ctx = canvas.getContext("2d");
@@ -971,6 +1062,14 @@
         ctx.closePath();
         ctx.fill();
 
+        if (state.showAirports) {
+          for (const apt of DEFAULT_US_AIRPORTS) {
+            const pt = toPx(apt.lat, apt.lon, cx, cy, pxPerMi);
+            if (pt.x < 18 || pt.x > W - 18 || pt.y < 18 || pt.y > H - 22) continue;
+            drawAirportMarker(pt.x, pt.y, apt);
+          }
+        }
+
         // Aircraft blips with sweep bloom, velocity vector, corner-bracket lock & silhouettes
         for (const ac of state.aircraft) {
           const pt = toPx(ac.lat, ac.lon, cx, cy, pxPerMi);
@@ -1103,6 +1202,10 @@
         state.tileCache.clear();
         e.currentTarget.classList.toggle("active", state.mapStyle !== "off");
         e.currentTarget.textContent = state.mapStyle === "streets" ? "STR" : "MAP";
+      });
+      document.getElementById("btnAirports").addEventListener("click", (e) => {
+        state.showAirports = !state.showAirports;
+        e.currentTarget.classList.toggle("active", state.showAirports);
       });
       document.getElementById("btnWx").addEventListener("click", (e) => {
         state.showWx = !state.showWx;

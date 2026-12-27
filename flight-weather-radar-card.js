@@ -13,7 +13,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.7.0";
+const CARD_VERSION = "1.8.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -192,6 +192,119 @@ function drawAircraftIcon(ctx, cat, col) {
   }
 }
 
+const DEFAULT_US_AIRPORTS = [
+  { code: "ATL", name: "Hartsfield-Jackson Atlanta Intl", lat: 33.6367, lon: -84.4281, tower: true, major: true },
+  { code: "AUS", name: "Austin-Bergstrom Intl", lat: 30.1945, lon: -97.6699, tower: true, major: true },
+  { code: "BNA", name: "Nashville Intl", lat: 36.1245, lon: -86.6782, tower: true, major: true },
+  { code: "BOS", name: "Boston Logan Intl", lat: 42.3656, lon: -71.0096, tower: true, major: true },
+  { code: "BWI", name: "Baltimore/Washington Intl", lat: 39.1754, lon: -76.6683, tower: true, major: true },
+  { code: "CLT", name: "Charlotte Douglas Intl", lat: 35.2140, lon: -80.9431, tower: true, major: true },
+  { code: "DCA", name: "Reagan National", lat: 38.8512, lon: -77.0402, tower: true, major: true },
+  { code: "DEN", name: "Denver Intl", lat: 39.8561, lon: -104.6737, tower: true, major: true },
+  { code: "DFW", name: "Dallas/Fort Worth Intl", lat: 32.8998, lon: -97.0403, tower: true, major: true },
+  { code: "DTW", name: "Detroit Metro", lat: 42.2124, lon: -83.3534, tower: true, major: true },
+  { code: "EWR", name: "Newark Liberty Intl", lat: 40.6895, lon: -74.1745, tower: true, major: true },
+  { code: "IAD", name: "Washington Dulles Intl", lat: 38.9531, lon: -77.4565, tower: true, major: true },
+  { code: "IAH", name: "Houston Bush Intercontinental", lat: 29.9902, lon: -95.3368, tower: true, major: true },
+  { code: "IND", name: "Indianapolis Intl", lat: 39.7173, lon: -86.2944, tower: true, major: true },
+  { code: "JFK", name: "John F. Kennedy Intl", lat: 40.6413, lon: -73.7781, tower: true, major: true },
+  { code: "LAS", name: "Harry Reid Intl", lat: 36.0840, lon: -115.1537, tower: true, major: true },
+  { code: "LAX", name: "Los Angeles Intl", lat: 33.9416, lon: -118.4085, tower: true, major: true },
+  { code: "LGA", name: "LaGuardia", lat: 40.7769, lon: -73.8740, tower: true, major: true },
+  { code: "MCI", name: "Kansas City Intl", lat: 39.2976, lon: -94.7139, tower: true, major: true },
+  { code: "MCO", name: "Orlando Intl", lat: 28.4312, lon: -81.3081, tower: true, major: true },
+  { code: "MDW", name: "Chicago Midway Intl", lat: 41.7868, lon: -87.7522, tower: true, major: true },
+  { code: "MIA", name: "Miami Intl", lat: 25.7959, lon: -80.2870, tower: true, major: true },
+  { code: "MKE", name: "Milwaukee Mitchell Intl", lat: 42.9469, lon: -87.8971, tower: true, major: true },
+  { code: "MSP", name: "Minneapolis-St. Paul Intl", lat: 44.8848, lon: -93.2223, tower: true, major: true },
+  { code: "ORD", name: "Chicago O'Hare Intl", lat: 41.9769, lon: -87.9081, tower: true, major: true },
+  { code: "PDX", name: "Portland Intl", lat: 45.5898, lon: -122.5951, tower: true, major: true },
+  { code: "PHL", name: "Philadelphia Intl", lat: 39.8744, lon: -75.2424, tower: true, major: true },
+  { code: "PHX", name: "Phoenix Sky Harbor Intl", lat: 33.4373, lon: -112.0078, tower: true, major: true },
+  { code: "SAN", name: "San Diego Intl", lat: 32.7338, lon: -117.1933, tower: true, major: true },
+  { code: "SEA", name: "Seattle-Tacoma Intl", lat: 47.4502, lon: -122.3088, tower: true, major: true },
+  { code: "SFO", name: "San Francisco Intl", lat: 37.6213, lon: -122.3790, tower: true, major: true },
+  { code: "SLC", name: "Salt Lake City Intl", lat: 40.7899, lon: -111.9791, tower: true, major: true },
+  { code: "STL", name: "St. Louis Lambert Intl", lat: 38.7487, lon: -90.3700, tower: true, major: true },
+  { code: "TPA", name: "Tampa Intl", lat: 27.9755, lon: -82.5332, tower: true, major: true },
+];
+
+function drawAirportMarker(ctx, x, y, apt, themeName) {
+  const isMajor = Boolean(apt.major);
+  const isTower = Boolean(apt.tower || isMajor);
+  // FAA VFR Sectional colors: aviation cyan/blue for towered airports, aviation magenta for non-towered GA fields
+  const col =
+    themeName === "atc"
+      ? (isTower ? "#86efac" : "#4ade80")
+      : themeName === "amber"
+      ? (isTower ? "#fde047" : "#fb923c")
+      : isMajor
+      ? "#38bdf8"
+      : isTower
+      ? "#60a5fa"
+      : "#e879f9";
+
+  const r = isMajor ? 6.5 : isTower ? 5.0 : 4.2;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Subtle dark halo behind symbol for readability over golden highways
+  ctx.fillStyle = "rgba(4, 8, 16, 0.78)";
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer airport circle + 4 FAA sectional ticks (N/E/S/W)
+  ctx.strokeStyle = col;
+  ctx.lineWidth = isMajor ? 1.8 : 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (isTower) {
+    const tOut = r + 2.5;
+    ctx.lineWidth = isMajor ? 1.5 : 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -r); ctx.lineTo(0, -tOut);
+    ctx.moveTo(0, r); ctx.lineTo(0, tOut);
+    ctx.moveTo(-r, 0); ctx.lineTo(-tOut, 0);
+    ctx.moveTo(r, 0); ctx.lineTo(tOut, 0);
+    ctx.stroke();
+  }
+
+  // Crossed runway bars inside major/towered circles
+  ctx.strokeStyle = isMajor ? "#ffffff" : col;
+  ctx.lineWidth = isMajor ? 1.4 : 1.1;
+  const rw = r * 0.62;
+  ctx.beginPath();
+  ctx.moveTo(-rw, -rw * 0.35); ctx.lineTo(rw, rw * 0.35);
+  if (isMajor) {
+    ctx.moveTo(rw * 0.25, -rw); ctx.lineTo(-rw * 0.25, rw);
+  }
+  ctx.stroke();
+
+  // Crisp IATA/FAA airport code pill below/right of symbol
+  const code = String(apt.code || "").toUpperCase();
+  if (code) {
+    ctx.font = isMajor
+      ? "800 10px ui-monospace, SFMono-Regular, Menlo, monospace"
+      : "700 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const tw = ctx.measureText(code).width;
+    const py = r + 3.5;
+    ctx.fillStyle = "rgba(4, 8, 16, 0.84)";
+    ctx.fillRect(-tw / 2 - 3, py - 1, tw + 6, isMajor ? 12 : 11);
+    ctx.strokeStyle = isMajor ? col : "rgba(148, 163, 184, 0.3)";
+    ctx.lineWidth = 0.7;
+    ctx.strokeRect(-tw / 2 - 3, py - 1, tw + 6, isMajor ? 12 : 11);
+    ctx.fillStyle = isMajor ? "#ffffff" : col;
+    ctx.fillText(code, 0, py + 0.5);
+  }
+  ctx.restore();
+}
+
 function latLonToTileFloat(lat, lon, z) {
   const n = 2 ** z;
   const x = ((lon + 180) / 360) * n;
@@ -217,7 +330,9 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._showWeather = true;
     this._showBasemap = true;
     this._showSweep = true;
+    this._showAirports = true;
     this._showLabels = true;
+    this._airports = DEFAULT_US_AIRPORTS;
     this._sweepAngle = -Math.PI / 2;
     this._lastFrameTs = 0;
     this._lastPollTs = 0;
@@ -251,6 +366,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       display_shape: "rect",
       show_sidebar: false,
       show_header: true,
+      show_airports: true,
       entity: "sensor.nearby_flights",
       weather_entity: "weather.forecast_home",
       show_weather_radar: true,
@@ -270,6 +386,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       display_shape: "rect",
       show_sidebar: false,
       show_header: true,
+      show_airports: true,
       show_weather_radar: true,
       show_basemap: true,
       show_sweep: true,
@@ -284,6 +401,10 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._displayShape = this._config.display_shape === "scope" ? "scope" : "rect";
     this._showSidebar = Boolean(this._config.show_sidebar);
     this._showHeader = this._config.show_header !== false;
+    this._showAirports = this._config.show_airports !== false;
+    this._airports = Array.isArray(this._config.airports) && this._config.airports.length > 0
+      ? this._config.airports
+      : DEFAULT_US_AIRPORTS;
     this._showWeather = this._config.show_weather_radar !== false;
     this._showBasemap = this._config.show_basemap !== false;
     this._mapStyle = !this._showBasemap
@@ -590,6 +711,7 @@ class FlightWeatherRadarCard extends HTMLElement {
           <div class="controls">
             <button id="btnRange" title="Cycle range radius">35 mi</button>
             <button id="btnMap" class="active" title="Cycle map underlay (Dark / Streets / Off)">MAP</button>
+            <button id="btnAirports" class="active" title="Toggle airport markers">APT</button>
             <button id="btnWx" class="active" title="Toggle weather radar">WX</button>
             <button id="btnSweep" class="active" title="Toggle Doppler sweep">SWP</button>
             <button id="btnTheme" title="Switch radar theme">THM</button>
@@ -685,6 +807,11 @@ class FlightWeatherRadarCard extends HTMLElement {
       this._updateControlsUI();
     });
 
+    this.shadowRoot.getElementById("btnAirports").addEventListener("click", () => {
+      this._showAirports = !this._showAirports;
+      this._updateControlsUI();
+    });
+
     this.shadowRoot.getElementById("btnWx").addEventListener("click", () => {
       this._showWeather = !this._showWeather;
       this._updateControlsUI();
@@ -742,6 +869,8 @@ class FlightWeatherRadarCard extends HTMLElement {
     const mapBtn = this.shadowRoot.getElementById("btnMap");
     mapBtn.classList.toggle("active", this._mapStyle !== "off");
     mapBtn.textContent = this._mapStyle === "streets" ? "STR" : "MAP";
+    const aptBtn = this.shadowRoot.getElementById("btnAirports");
+    if (aptBtn) aptBtn.classList.toggle("active", this._showAirports);
     this.shadowRoot.getElementById("btnWx").classList.toggle("active", this._showWeather);
     this.shadowRoot.getElementById("btnSweep").classList.toggle("active", this._showSweep);
     const simBtn = this.shadowRoot.getElementById("btnSim");
@@ -1241,9 +1370,41 @@ class FlightWeatherRadarCard extends HTMLElement {
       this._selectedHex = best.hex;
       this._userPickedHex = true;
       this._renderSidebarList();
-    } else if (!this._showSidebar && this._userPickedHex) {
+      return;
+    }
+
+    // Check if user tapped an airport marker
+    if (this._showAirports && Array.isArray(this._airports)) {
+      let bestApt = null;
+      let bestAptD = 24;
+      for (const apt of this._airports) {
+        const pt = this._latLonToPixel(apt.lat, apt.lon, cx, cy, pxPerMile);
+        const d = Math.hypot(pt.x - mx, pt.y - my);
+        if (d < bestAptD) { bestAptD = d; bestApt = apt; }
+      }
+      if (bestApt) {
+        const { lat: hLat, lon: hLon } = this._getHomeCoords();
+        const distMi = haversineMiles(hLat, hLon, bestApt.lat, bestApt.lon);
+        const brg = compassLabel(bearingDeg(hLat, hLon, bestApt.lat, bestApt.lon));
+        const unit = this._units;
+        const distVal = (distMi * (unit === "nm" ? MI_TO_NM : 1)).toFixed(1);
+        const chip = this.shadowRoot.getElementById("acChip");
+        if (chip) {
+          this._selectedHex = null;
+          this._userPickedHex = false;
+          this.shadowRoot.getElementById("chipCs").textContent = bestApt.code;
+          this.shadowRoot.getElementById("chipInfo").textContent =
+            `${bestApt.name || "Airport"} · ${bestApt.tower || bestApt.major ? "Towered" : "Non-Towered"} · ${distVal} ${unit} ${brg}`;
+          chip.classList.add("visible");
+        }
+        return;
+      }
+    }
+
+    if (!this._showSidebar) {
       this._userPickedHex = false;
       this._selectedHex = null;
+      this.shadowRoot.getElementById("acChip")?.classList.remove("visible");
       this._renderSidebarList();
     }
   }
@@ -1626,6 +1787,20 @@ class FlightWeatherRadarCard extends HTMLElement {
     ctx.lineTo(cx, cy + 4.5); ctx.lineTo(cx - 4.5, cy);
     ctx.closePath();
     ctx.fill();
+
+    // FAA sectional-style airport markers (drawn beneath live aircraft)
+    if (this._showAirports && Array.isArray(this._airports)) {
+      for (const apt of this._airports) {
+        if (!Number.isFinite(Number(apt.lat)) || !Number.isFinite(Number(apt.lon))) continue;
+        const pt = this._latLonToPixel(Number(apt.lat), Number(apt.lon), cx, cy, pxPerMile);
+        if (isScope) {
+          if (Math.hypot(pt.x - cx, pt.y - cy) > outerR - 8) continue;
+        } else {
+          if (pt.x < 18 || pt.x > this._w - 18 || pt.y < 18 || pt.y > this._h - 22) continue;
+        }
+        drawAirportMarker(ctx, pt.x, pt.y, apt, this._theme);
+      }
+    }
 
     // Aircraft blips with sweep bloom, velocity vectors & corner-bracket reticle
     for (const ac of this._aircraft) {
