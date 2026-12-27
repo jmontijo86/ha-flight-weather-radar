@@ -14,7 +14,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> Demo)
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.2";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -322,9 +322,15 @@ class FlightWeatherRadarCard extends HTMLElement {
 
   _renderShell() {
     this._rendered = true;
-    const heightCss = this._config.height
-      ? `${this._config.height}px`
-      : "min(78vh, 540px)";
+    const hCfg = this._config.height;
+    const heightCss =
+      hCfg === "full"
+        ? "calc(100vh - 64px)"
+        : typeof hCfg === "string" && hCfg.trim()
+        ? hCfg.trim()
+        : Number(hCfg) > 0
+        ? `${Number(hCfg)}px`
+        : "min(82vh, 640px)";
 
     this.shadowRoot.innerHTML = `
       <style>
