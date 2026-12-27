@@ -39,29 +39,29 @@
       padding: 5px 8px; border-radius: 8px; backdrop-filter: blur(5px);
     }
     .hud-tr {
-      top: 8px; right: 8px; text-align: right; pointer-events: auto;
-      background: rgba(4, 8, 16, 0.85); border: 1px solid var(--border);
-      padding: 7px 11px; border-radius: 10px; backdrop-filter: blur(6px);
-      min-width: 152px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+      top: 10px; right: 10px; text-align: right; pointer-events: auto;
+      background: rgba(4, 8, 16, 0.86); border: 1px solid var(--border);
+      padding: 10px 14px; border-radius: 11px; backdrop-filter: blur(6px);
+      min-width: 205px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
     }
     .hud-tr-head { display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px; }
     .clock {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 24px; font-weight: 800; color: #f8fafc; line-height: 1.05;
-      font-variant-numeric: tabular-nums;
+      font-size: 34px; font-weight: 800; color: #f8fafc; line-height: 1.02;
+      letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
     }
     .hud-date {
-      font-size: 11px; font-weight: 700; color: var(--accent);
-      letter-spacing: 0.04em; text-transform: uppercase; margin-top: 2px;
+      font-size: 13.5px; font-weight: 700; color: var(--accent);
+      letter-spacing: 0.05em; text-transform: uppercase; margin-top: 3px;
     }
-    .hud-div { height: 1px; background: var(--border); margin: 5px 0; }
-    .wx-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 7px; }
+    .hud-div { height: 1px; background: var(--border); margin: 7px 0; }
+    .wx-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 9px; }
     .wx-temp {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 21px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1;
+      font-size: 30px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1;
     }
-    .wx-cond { font-size: 11.5px; font-weight: 700; color: var(--text); text-transform: capitalize; }
-    .wx-sub { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    .wx-cond { font-size: 14.5px; font-weight: 700; color: var(--text); text-transform: capitalize; }
+    .wx-sub { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 4px; }
     .hud-bl {
       bottom: 8px; left: 8px; display: flex; align-items: center; gap: 6px;
       background: rgba(4, 8, 16, 0.84); border: 1px solid var(--border);
@@ -286,31 +286,31 @@
           bg: "#040810", scopeBg: "#06101e", panel: "#0a1220", panelAlt: "#0f1a2d",
           border: "rgba(56,189,248,0.25)", ring: "rgba(56,189,248,0.34)",
           ringOuter: "rgba(56,189,248,0.86)", crosshair: "rgba(56,189,248,0.16)",
-          tick: "rgba(125,211,252,0.52)", sweepRgb: "30, 232, 108", sweepBeam: "#38ff84", sweepCore: "#d8ffe6",
+          tick: "rgba(125,211,252,0.52)", sweepRgb: "16, 138, 66", sweepBeam: "#179e52",
           home: "#38bdf8", text: "#e6eef8", muted: "#849bb8", accent: "#38bdf8",
           tileFilter: "sepia(0.32) hue-rotate(176deg) saturate(1.9) brightness(0.76) contrast(1.28)",
-          roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.08) contrast(1.15)",
-          labelFilter: "brightness(1.22) contrast(1.12)",
+          roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.06) contrast(1.12)",
+          labelFilter: null,
         },
         atc: {
           bg: "#020a05", scopeBg: "#04140a", panel: "#06150b", panelAlt: "#091e10",
           border: "rgba(34,197,94,0.28)", ring: "rgba(34,197,94,0.34)",
           ringOuter: "rgba(74,222,128,0.88)", crosshair: "rgba(34,197,94,0.16)",
-          tick: "rgba(134,239,172,0.52)", sweepRgb: "34, 238, 114", sweepBeam: "#4ade80", sweepCore: "#dcfce7",
+          tick: "rgba(134,239,172,0.52)", sweepRgb: "20, 145, 72", sweepBeam: "#22a85a",
           home: "#4ade80", text: "#dcfce7", muted: "#6ea881", accent: "#4ade80",
           tileFilter: "brightness(0.75) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.2)",
           roadFilter: "sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.95)",
-          labelFilter: "sepia(0.7) hue-rotate(75deg) brightness(1.15)",
+          labelFilter: null,
         },
         amber: {
           bg: "#0c0702", scopeBg: "#150e04", panel: "#181005", panelAlt: "#221708",
           border: "rgba(245,158,11,0.28)", ring: "rgba(245,158,11,0.34)",
           ringOuter: "rgba(251,191,36,0.88)", crosshair: "rgba(245,158,11,0.16)",
-          tick: "rgba(253,224,71,0.50)", sweepRgb: "251, 191, 36", sweepBeam: "#fbbf24", sweepCore: "#fef3c7",
+          tick: "rgba(253,224,71,0.50)", sweepRgb: "180, 118, 18", sweepBeam: "#c98516",
           home: "#fbbf24", text: "#fef3c7", muted: "#b5955a", accent: "#fbbf24",
           tileFilter: "brightness(0.8) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.2)",
           roadFilter: "sepia(1) hue-rotate(8deg) saturate(2.8) brightness(1.05)",
-          labelFilter: "sepia(0.8) hue-rotate(5deg) brightness(1.18)",
+          labelFilter: null,
         },
       };
 
@@ -734,7 +734,10 @@
       function drawTiles(cx, cy, outerR, builder, cache, filter, alpha, filterClutter = false) {
         const miPerPx = state.radiusMi / outerR;
         const mPerPx = miPerPx * 1609.344;
-        const z = Math.max(4, Math.min(11, Math.round(Math.log2((156543.03392 * Math.cos(state.lat * DEG2RAD)) / Math.max(1, mPerPx)))));
+        const idealZ = Math.log2((156543.03392 * Math.cos(state.lat * DEG2RAD)) / Math.max(1, mPerPx));
+        const z = filterClutter
+          ? Math.max(4, Math.min(10, Math.round(idealZ)))
+          : Math.max(4, Math.min(12, Math.ceil(idealZ)));
         const tileMPerPx = (156543.03392 * Math.cos(state.lat * DEG2RAD)) / 2 ** z;
         const tilePx = 256 * (tileMPerPx / mPerPx);
         const cTile = latLonToTile(state.lat, state.lon, z);
@@ -743,6 +746,8 @@
 
         ctx.save();
         ctx.globalAlpha = alpha;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
         if (filter) ctx.filter = filter;
         for (let tx = Math.floor(cTile.x) - need; tx <= Math.floor(cTile.x) + need; tx++) {
           for (let ty = Math.floor(cTile.y) - need; ty <= Math.floor(cTile.y) + need; ty++) {
@@ -750,7 +755,13 @@
             const wx = ((tx % maxIdx) + maxIdx) % maxIdx;
             const entry = getTile(cache, builder(z, wx, ty), filterClutter);
             if (entry.loaded) {
-              ctx.drawImage(entry.img, cx + (tx - cTile.x) * tilePx, cy + (ty - cTile.y) * tilePx, tilePx + 0.5, tilePx + 0.5);
+              const dx = cx + (tx - cTile.x) * tilePx;
+              const dy = cy + (ty - cTile.y) * tilePx;
+              const x0 = Math.floor(dx);
+              const y0 = Math.floor(dy);
+              const x1 = Math.ceil(dx + tilePx);
+              const y1 = Math.ceil(dy + tilePx);
+              ctx.drawImage(entry.img, x0, y0, x1 - x0, y1 - y0);
             }
           }
         }
@@ -797,33 +808,32 @@
             drawTiles(
               cx, cy, outerR,
               (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
-              state.tileCache, t.roadFilter, 0.72
+              state.tileCache, t.roadFilter, 0.74
             );
             drawTiles(
               cx, cy, outerR,
               (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
-              state.tileCache, t.labelFilter, 0.88
+              state.tileCache, t.labelFilter, 0.92
             );
           }
         }
 
         if (state.showWx) {
           const layer = NEXRAD_LAYERS[state.wxIdx].id;
-          drawTiles(cx, cy, outerR, (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${state.wxBust}`, state.wxCache, null, 0.70, true);
+          drawTiles(cx, cy, outerR, (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${state.wxBust}`, state.wxCache, null, 0.72, true);
         }
 
-        // Smooth Broadcast TV Doppler Sweep (luminous emerald-green wedge + glowing beam)
+        // Subtle Darkened Broadcast TV Doppler Sweep
         if (state.showSweep) {
           const beamCol = t.sweepBeam || t.accent;
-          const coreCol = t.sweepCore || "#ffffff";
           ctx.save();
           ctx.translate(cx, cy);
           if (typeof ctx.createConicGradient === "function") {
             const grad = ctx.createConicGradient(state.sweepAngle - 1.15, 0, 0);
             grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
-            grad.addColorStop(0.08, `rgba(${t.sweepRgb}, 0.03)`);
-            grad.addColorStop(0.16, `rgba(${t.sweepRgb}, 0.16)`);
-            grad.addColorStop(0.181, `rgba(${t.sweepRgb}, 0.56)`);
+            grad.addColorStop(0.08, `rgba(${t.sweepRgb}, 0.015)`);
+            grad.addColorStop(0.16, `rgba(${t.sweepRgb}, 0.08)`);
+            grad.addColorStop(0.181, `rgba(${t.sweepRgb}, 0.25)`);
             grad.addColorStop(0.185, `rgba(${t.sweepRgb}, 0)`);
             grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
             ctx.fillStyle = grad;
@@ -833,16 +843,9 @@
           }
           ctx.rotate(state.sweepAngle);
           ctx.strokeStyle = beamCol;
-          ctx.lineWidth = 2.4;
+          ctx.lineWidth = 1.8;
           ctx.shadowColor = beamCol;
-          ctx.shadowBlur = 11;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(maxR, 0);
-          ctx.stroke();
-          ctx.strokeStyle = coreCol;
-          ctx.lineWidth = 0.9;
-          ctx.shadowBlur = 0;
+          ctx.shadowBlur = 5;
           ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(maxR, 0);

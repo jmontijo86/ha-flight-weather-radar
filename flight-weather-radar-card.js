@@ -13,7 +13,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.6.0";
+const CARD_VERSION = "1.7.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -43,16 +43,15 @@ const THEMES = {
     ringOuter: "rgba(56, 189, 248, 0.82)",
     crosshair: "rgba(56, 189, 248, 0.14)",
     tick: "rgba(125, 211, 252, 0.48)",
-    sweepRgb: "30, 232, 108",
-    sweepBeam: "#38ff84",
-    sweepCore: "#d8ffe6",
+    sweepRgb: "16, 138, 66",
+    sweepBeam: "#179e52",
     home: "#38bdf8",
     text: "#e6eef8",
     muted: "#849bb8",
     accent: "#38bdf8",
     tileFilter: "sepia(0.32) hue-rotate(176deg) saturate(1.9) brightness(0.76) contrast(1.28)",
-    roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.08) contrast(1.15)",
-    labelFilter: "brightness(1.22) contrast(1.12)",
+    roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.06) contrast(1.12)",
+    labelFilter: null,
   },
   atc: {
     name: "ATC Green",
@@ -64,16 +63,15 @@ const THEMES = {
     ringOuter: "rgba(74, 222, 128, 0.85)",
     crosshair: "rgba(34, 197, 94, 0.16)",
     tick: "rgba(134, 239, 172, 0.50)",
-    sweepRgb: "34, 238, 114",
-    sweepBeam: "#4ade80",
-    sweepCore: "#dcfce7",
+    sweepRgb: "20, 145, 72",
+    sweepBeam: "#22a85a",
     home: "#4ade80",
     text: "#dcfce7",
     muted: "#6ea881",
     accent: "#4ade80",
     tileFilter: "brightness(0.75) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.2)",
     roadFilter: "sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.95)",
-    labelFilter: "sepia(0.7) hue-rotate(75deg) brightness(1.15)",
+    labelFilter: null,
   },
   amber: {
     name: "Amber",
@@ -85,16 +83,15 @@ const THEMES = {
     ringOuter: "rgba(251, 191, 36, 0.85)",
     crosshair: "rgba(245, 158, 11, 0.16)",
     tick: "rgba(253, 224, 71, 0.48)",
-    sweepRgb: "251, 191, 36",
-    sweepBeam: "#fbbf24",
-    sweepCore: "#fef3c7",
+    sweepRgb: "180, 118, 18",
+    sweepBeam: "#c98516",
     home: "#fbbf24",
     text: "#fef3c7",
     muted: "#b5955a",
     accent: "#fbbf24",
     tileFilter: "brightness(0.8) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.2)",
     roadFilter: "sepia(1) hue-rotate(8deg) saturate(2.8) brightness(1.05)",
-    labelFilter: "sepia(0.8) hue-rotate(5deg) brightness(1.18)",
+    labelFilter: null,
   },
 };
 
@@ -465,40 +462,48 @@ class FlightWeatherRadarCard extends HTMLElement {
         .hud-dot.demo { background: #f59e0b; box-shadow: 0 0 7px #f59e0b; }
         .hud-dot.err { background: #ef4444; box-shadow: 0 0 7px #ef4444; }
 
-        /* Upper-Right Time, Date & Weather HUD Card */
+        /* Upper-Right Time, Date & Weather HUD Card (large high-contrast for 7" ATM0700D4) */
         .scope-hud-tr {
-          top: 8px; right: 8px; text-align: right;
-          background: rgba(4, 8, 16, 0.84); border: 1px solid var(--r-border);
-          padding: 7px 11px; border-radius: 10px; backdrop-filter: blur(6px);
-          min-width: 148px;
-          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+          top: 10px; right: 10px; text-align: right;
+          background: rgba(4, 8, 16, 0.86); border: 1px solid var(--r-border);
+          padding: 10px 14px; border-radius: 11px; backdrop-filter: blur(6px);
+          min-width: 205px;
+          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
         }
         .hud-time {
-          font-size: 24px; font-weight: 800; color: #f8fafc; line-height: 1.05;
-          letter-spacing: -0.01em; font-variant-numeric: tabular-nums;
+          font-size: 36px; font-weight: 800; color: #f8fafc; line-height: 1.02;
+          letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
         .hud-date {
-          font-size: 11px; font-weight: 700; color: var(--r-accent);
-          letter-spacing: 0.04em; text-transform: uppercase; margin-top: 2px;
+          font-size: 14px; font-weight: 700; color: var(--r-accent);
+          letter-spacing: 0.05em; text-transform: uppercase; margin-top: 3px;
         }
         .hud-div {
-          height: 1px; background: var(--r-border); margin: 5px 0;
+          height: 1px; background: var(--r-border); margin: 7px 0;
         }
         .hud-wx-top {
-          display: flex; align-items: baseline; justify-content: flex-end; gap: 7px;
+          display: flex; align-items: baseline; justify-content: flex-end; gap: 9px;
         }
         .hud-temp {
-          font-size: 21px; font-weight: 800; color: var(--r-accent);
+          font-size: 32px; font-weight: 800; color: var(--r-accent);
           font-variant-numeric: tabular-nums; line-height: 1;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
         .hud-cond {
-          font-size: 11.5px; font-weight: 700; color: var(--r-text);
+          font-size: 15px; font-weight: 700; color: var(--r-text);
           text-transform: capitalize;
         }
         .hud-wx-sub {
-          font-size: 10px; color: var(--r-muted); margin-top: 2px;
+          font-size: 12.5px; font-weight: 600; color: var(--r-muted); margin-top: 4px;
+        }
+        @media (max-width: 820px) and (max-height: 500px) {
+          .scope-hud-tr { padding: 8px 12px; min-width: 185px; }
+          .hud-time { font-size: 32px; }
+          .hud-date { font-size: 13px; }
+          .hud-temp { font-size: 28px; }
+          .hud-cond { font-size: 14px; }
+          .hud-wx-sub { font-size: 11.5px; }
         }
 
         .scope-hud-bl {
@@ -1318,7 +1323,10 @@ class FlightWeatherRadarCard extends HTMLElement {
     const idealZoom = Math.log2(
       (156543.03392 * Math.cos(lat * DEG2RAD)) / Math.max(1, metersPerPixel)
     );
-    const z = Math.max(4, Math.min(11, Math.round(idealZoom)));
+    // For basemap/road/label tiles use Math.ceil so tiles are never upscaled/fuzzy; keep NEXRAD at Math.round
+    const z = filterClutter
+      ? Math.max(4, Math.min(10, Math.round(idealZoom)))
+      : Math.max(4, Math.min(12, Math.ceil(idealZoom)));
     const tileMetersPerPx = (156543.03392 * Math.cos(lat * DEG2RAD)) / 2 ** z;
     const tilePxOnCanvas = 256 * (tileMetersPerPx / metersPerPixel);
     const centerTile = latLonToTileFloat(lat, lon, z);
@@ -1326,6 +1334,8 @@ class FlightWeatherRadarCard extends HTMLElement {
 
     ctx.save();
     ctx.globalAlpha = alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     if (filter) ctx.filter = filter;
 
     const minTx = Math.floor(centerTile.x) - tilesNeeded;
@@ -1343,7 +1353,11 @@ class FlightWeatherRadarCard extends HTMLElement {
         if (entry.loaded) {
           const dx = cx + (tx - centerTile.x) * tilePxOnCanvas;
           const dy = cy + (ty - centerTile.y) * tilePxOnCanvas;
-          ctx.drawImage(entry.img, dx, dy, tilePxOnCanvas + 0.5, tilePxOnCanvas + 0.5);
+          const x0 = Math.floor(dx);
+          const y0 = Math.floor(dy);
+          const x1 = Math.ceil(dx + tilePxOnCanvas);
+          const y1 = Math.ceil(dy + tilePxOnCanvas);
+          ctx.drawImage(entry.img, x0, y0, x1 - x0, y1 - y0);
         }
       }
     }
@@ -1406,12 +1420,12 @@ class FlightWeatherRadarCard extends HTMLElement {
         this._drawTileLayer(
           ctx, cx, cy, outerR,
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, t.roadFilter, 0.72
+          this._tileCache, t.roadFilter, 0.74
         );
         this._drawTileLayer(
           ctx, cx, cy, outerR,
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, t.labelFilter, 0.88
+          this._tileCache, t.labelFilter, 0.92
         );
       }
     }
@@ -1422,22 +1436,21 @@ class FlightWeatherRadarCard extends HTMLElement {
       this._drawTileLayer(
         ctx, cx, cy, outerR,
         (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${bust}`,
-        this._radarCache, null, 0.70, true
+        this._radarCache, null, 0.72, true
       );
     }
 
-    // Smooth Broadcast TV Doppler Radar Sweep (luminous emerald-green wedge + glowing beam)
+    // Subtle Darkened Broadcast TV Doppler Radar Sweep (deep emerald wedge + sleek beam)
     if (this._showSweep) {
       const beamCol = t.sweepBeam || t.accent;
-      const coreCol = t.sweepCore || "#ffffff";
       ctx.save();
       ctx.translate(cx, cy);
       if (typeof ctx.createConicGradient === "function") {
         const grad = ctx.createConicGradient(this._sweepAngle - 1.15, 0, 0);
         grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
-        grad.addColorStop(0.08, `rgba(${t.sweepRgb}, 0.03)`);
-        grad.addColorStop(0.16, `rgba(${t.sweepRgb}, 0.16)`);
-        grad.addColorStop(0.181, `rgba(${t.sweepRgb}, 0.56)`);
+        grad.addColorStop(0.08, `rgba(${t.sweepRgb}, 0.015)`);
+        grad.addColorStop(0.16, `rgba(${t.sweepRgb}, 0.08)`);
+        grad.addColorStop(0.181, `rgba(${t.sweepRgb}, 0.25)`);
         grad.addColorStop(0.185, `rgba(${t.sweepRgb}, 0)`);
         grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
         ctx.fillStyle = grad;
@@ -1446,19 +1459,10 @@ class FlightWeatherRadarCard extends HTMLElement {
         ctx.fill();
       }
       ctx.rotate(this._sweepAngle);
-      // Outer glowing Doppler beam halo
       ctx.strokeStyle = beamCol;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 1.8;
       ctx.shadowColor = beamCol;
-      ctx.shadowBlur = 11;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(maxR, 0);
-      ctx.stroke();
-      // Crisp bright broadcast beam core
-      ctx.strokeStyle = coreCol;
-      ctx.lineWidth = 0.9;
-      ctx.shadowBlur = 0;
+      ctx.shadowBlur = 5;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(maxR, 0);
