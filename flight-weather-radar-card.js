@@ -6,15 +6,15 @@
  *
  * Features:
  * - Auto-centers on Home Assistant's configured home coordinates (hass.config.latitude / longitude)
+ * - Standardized full-bleed 7-inch widescreen layout (800x480 / 1024x600) with edge-to-edge map & radar
  * - 35-mile default radius (70-mile diameter) with proportional concentric rings (5 / 15 / 25 / 35 mi)
- * - Tactical radar graphic: graduated 5°/15°/30° azimuth bezel, smooth conic phosphor sweep with
- *   aircraft blip bloom, expanding home ping + crosshair, velocity vectors, corner-bracket target lock,
- *   and category-aware silhouettes (jet / heavy / prop / helicopter)
- * - Live animated NOAA/IEM NEXRAD weather radar tiles (with clear-air clutter filtering) + Esri ArcGIS basemap
+ * - Tactical radar overlay: full-viewport phosphor sweep with aircraft blip bloom, expanding home ping,
+ *   velocity vectors, corner-bracket target lock, and category-aware silhouettes (jet / heavy / prop / heli)
+ * - Live animated NOAA/IEM NEXRAD weather radar (clear-air clutter filtered) + watermark-free Esri ArcGIS basemap
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.4.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -231,7 +231,8 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._demoPlanes = null;
     this._theme = "modern";
     this._radiusMiles = 35; // 35-mile radius (70-mile diameter) default
-    this._mapStyle = "dark"; // "dark" (CartoDB Dark Matter), "streets" (Voyager), or "off"
+    this._mapStyle = "dark"; // "dark" (Esri 3-layer dark), "streets" (Esri Street Map), or "off"
+    this._displayShape = "rect"; // "rect" (7-inch full-bleed widescreen) or "scope" (circular bezel)
     this._units = "mi";
   }
 
@@ -242,6 +243,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       units: "mi",
       theme: "modern",
       map_style: "dark",
+      display_shape: "rect",
       entity: "sensor.nearby_flights",
       weather_entity: "weather.forecast_home",
       show_weather_radar: true,
@@ -258,6 +260,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       units: "mi",
       theme: "modern",
       map_style: "dark",
+      display_shape: "rect",
       show_weather_radar: true,
       show_basemap: true,
       show_sweep: true,
@@ -269,6 +272,7 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._radiusMiles = Number(this._config.radius_miles) || 35;
     this._units = this._config.units === "nm" ? "nm" : "mi";
     this._theme = THEMES[this._config.theme] ? this._config.theme : "modern";
+    this._displayShape = this._config.display_shape === "scope" ? "scope" : "rect";
     this._showWeather = this._config.show_weather_radar !== false;
     this._showBasemap = this._config.show_basemap !== false;
     this._mapStyle = !this._showBasemap
@@ -329,14 +333,17 @@ class FlightWeatherRadarCard extends HTMLElement {
   _renderShell() {
     this._rendered = true;
     const hCfg = this._config.height;
+    const is7InFixed = hCfg === "7in" || hCfg === "kiosk";
     const heightCss =
       hCfg === "full"
-        ? "calc(100vh - 64px)"
+        ? "calc(100vh - 58px)"
+        : is7InFixed
+        ? "min(100vh, 600px)"
         : typeof hCfg === "string" && hCfg.trim()
         ? hCfg.trim()
         : Number(hCfg) > 0
         ? `${Number(hCfg)}px`
-        : "min(82vh, 640px)";
+        : "min(84vh, 600px)";
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -354,12 +361,12 @@ class FlightWeatherRadarCard extends HTMLElement {
           background: var(--r-bg);
           color: var(--r-text);
           border: 1px solid var(--r-border);
-          border-radius: var(--ha-card-border-radius, 12px);
+          border-radius: var(--ha-card-border-radius, 10px);
           overflow: hidden;
           display: flex;
           flex-direction: column;
           height: ${heightCss};
-          min-height: 380px;
+          min-height: 360px;
           box-sizing: border-box;
           user-select: none;
         }
@@ -368,12 +375,12 @@ class FlightWeatherRadarCard extends HTMLElement {
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          padding: 7px 11px;
+          padding: 6px 10px;
           background: var(--r-panel);
           border-bottom: 1px solid var(--r-border);
           flex-shrink: 0;
         }
-        .title-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .title-group { display: flex; align-items: center; gap: 7px; min-width: 0; }
         .live-dot {
           width: 8px; height: 8px; border-radius: 50%;
           background: #22c55e; box-shadow: 0 0 8px #22c55e; flex-shrink: 0;
@@ -381,38 +388,56 @@ class FlightWeatherRadarCard extends HTMLElement {
         .live-dot.demo { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
         .live-dot.err { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
         .title {
-          font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
+          font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em;
           text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
         .badge {
-          font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
           padding: 2px 6px; border-radius: 999px; border: 1px solid var(--r-border);
-          color: var(--r-accent); background: rgba(255,255,255,0.03); white-space: nowrap;
+          color: var(--r-accent); background: rgba(255,255,255,0.04); white-space: nowrap;
         }
-        .controls { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
+        .controls { display: flex; align-items: center; gap: 4px; overflow-x: auto; }
         button {
           background: rgba(255,255,255,0.04); color: var(--r-muted);
           border: 1px solid var(--r-border); border-radius: 6px; padding: 4px 8px;
-          font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
-          touch-action: manipulation;
+          min-height: 26px; font-size: 10.5px; font-weight: 700; cursor: pointer;
+          white-space: nowrap; touch-action: manipulation;
         }
         button:hover { color: var(--r-text); }
         button.active { color: var(--r-bg); background: var(--r-accent); border-color: var(--r-accent); }
-        .main { display: grid; grid-template-columns: 1fr 224px; flex: 1; min-height: 0; }
+        .main { display: grid; grid-template-columns: 1fr 240px; flex: 1; min-height: 0; }
         .scope-wrap { position: relative; min-width: 0; min-height: 0; background: var(--r-bg); overflow: hidden; }
         canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
-        .scope-hud-tl, .scope-hud-bl {
-          position: absolute; left: 8px; pointer-events: none;
+        .scope-hud-tl, .scope-hud-tr, .scope-hud-bl, .scope-hud-br {
+          position: absolute; pointer-events: none;
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 11px; line-height: 1.35; text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+          font-size: 10.5px; line-height: 1.3; text-shadow: 0 1px 3px rgba(0,0,0,0.95);
         }
-        .scope-hud-tl { top: 8px; color: var(--r-text); }
+        .scope-hud-tl {
+          top: 8px; left: 8px; color: var(--r-text);
+          background: rgba(4,8,16,0.74); border: 1px solid var(--r-border);
+          padding: 4px 7px; border-radius: 6px; backdrop-filter: blur(4px);
+        }
+        .scope-hud-tr {
+          top: 8px; right: 8px; color: var(--r-text); text-align: right;
+          background: rgba(4,8,16,0.74); border: 1px solid var(--r-border);
+          padding: 4px 8px; border-radius: 6px; backdrop-filter: blur(4px);
+          font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums;
+        }
         .scope-hud-bl {
-          bottom: 8px; display: flex; align-items: center; gap: 6px;
-          background: rgba(4,8,16,0.8); padding: 3px 7px; border-radius: 6px; border: 1px solid var(--r-border);
+          bottom: 8px; left: 8px; display: flex; align-items: center; gap: 6px;
+          background: rgba(4,8,16,0.82); padding: 3px 7px; border-radius: 6px;
+          border: 1px solid var(--r-border); backdrop-filter: blur(4px);
         }
+        .scope-hud-br {
+          bottom: 8px; right: 8px; display: flex; align-items: center; gap: 6px;
+          background: rgba(4,8,16,0.82); padding: 3px 7px; border-radius: 6px;
+          border: 1px solid var(--r-border); backdrop-filter: blur(4px); font-size: 9.5px;
+        }
+        .alt-key { display: inline-flex; align-items: center; gap: 3px; color: var(--r-text); }
+        .alt-dot { width: 6.5px; height: 6.5px; border-radius: 50%; display: inline-block; }
         .dbz-bar {
-          width: 68px; height: 7px; border-radius: 4px;
+          width: 62px; height: 6.5px; border-radius: 4px;
           background: linear-gradient(90deg, #00e400, #00a800, #ffff00, #ff8c00, #ff0000, #c800ff);
         }
         .sidebar {
@@ -420,32 +445,32 @@ class FlightWeatherRadarCard extends HTMLElement {
           display: flex; flex-direction: column; min-height: 0; overflow: hidden;
         }
         .weather-strip {
-          padding: 8px 10px; border-bottom: 1px solid var(--r-border);
+          padding: 7px 10px; border-bottom: 1px solid var(--r-border);
           display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
         }
-        .wx-temp { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-        .wx-meta { font-size: 11px; color: var(--r-muted); text-align: right; line-height: 1.25; }
+        .wx-temp { font-size: 20px; font-weight: 800; color: var(--r-accent); font-variant-numeric: tabular-nums; line-height: 1; }
+        .wx-meta { font-size: 10.5px; color: var(--r-muted); text-align: right; line-height: 1.25; }
         .detail-box {
-          padding: 8px 10px; border-bottom: 1px solid var(--r-border);
+          padding: 7px 10px; border-bottom: 1px solid var(--r-border);
           background: rgba(255,255,255,0.025); flex-shrink: 0;
         }
         .detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; margin-bottom: 4px; }
         .callsign { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 800; color: var(--r-accent); }
-        .ac-type { font-size: 11px; color: var(--r-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .ac-type { font-size: 10.5px; color: var(--r-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
         .detail-grid {
           display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px;
           font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         }
-        .detail-grid span.lbl { color: var(--r-muted); display: block; font-size: 9px; text-transform: uppercase; }
+        .detail-grid span.lbl { color: var(--r-muted); display: block; font-size: 8.5px; text-transform: uppercase; }
         .detail-grid span.val { color: var(--r-text); font-weight: 600; }
         .list-header {
-          padding: 6px 10px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+          padding: 5px 10px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em;
           text-transform: uppercase; color: var(--r-muted); border-bottom: 1px solid var(--r-border);
           display: flex; justify-content: space-between; flex-shrink: 0;
         }
         .flight-list { flex: 1; overflow-y: auto; min-height: 0; }
         .flight-row {
-          padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,0.04);
+          padding: 5.5px 10px; border-bottom: 1px solid rgba(255,255,255,0.04);
           display: flex; align-items: center; justify-content: space-between; gap: 6px;
           cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
         }
@@ -453,15 +478,28 @@ class FlightWeatherRadarCard extends HTMLElement {
         .flight-row.selected { background: rgba(56, 189, 248, 0.14); border-left: 3px solid var(--r-accent); padding-left: 7px; }
         .row-left { display: flex; flex-direction: column; min-width: 0; }
         .row-cs { font-weight: 700; color: var(--r-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .row-sub { font-size: 10px; color: var(--r-muted); }
+        .row-sub { font-size: 9.5px; color: var(--r-muted); }
         .row-right { text-align: right; flex-shrink: 0; }
         .row-alt { font-weight: 700; }
-        .row-dist { font-size: 10px; color: var(--r-muted); }
-        .empty { padding: 16px 10px; text-align: center; font-size: 11px; color: var(--r-muted); }
+        .row-dist { font-size: 9.5px; color: var(--r-muted); }
+        .empty { padding: 14px 10px; text-align: center; font-size: 11px; color: var(--r-muted); }
+        /* Standardized 7-inch landscape screen tuning (800x480 / 1024x600) */
+        @media (max-width: 1040px), (max-height: 620px) {
+          .topbar { padding: 4px 8px; }
+          .main { grid-template-columns: 1fr 216px; }
+          .title { font-size: 11.5px; }
+          button { padding: 3px 6px; font-size: 10px; min-height: 24px; }
+          .weather-strip { padding: 5px 8px; }
+          .wx-temp { font-size: 18px; }
+          .detail-box { padding: 5px 8px; }
+          .callsign { font-size: 13.5px; }
+          .detail-grid { font-size: 10px; gap: 3px 6px; }
+          .flight-row { padding: 4.5px 8px; font-size: 10.5px; }
+        }
         @media (max-width: 620px) {
           .main { grid-template-columns: 1fr; grid-template-rows: 1fr 148px; }
           .sidebar { border-left: none; border-top: 1px solid var(--r-border); }
-          .detail-box { display: none; }
+          .detail-box, .scope-hud-br { display: none; }
         }
       </style>
       <div class="card">
@@ -484,10 +522,18 @@ class FlightWeatherRadarCard extends HTMLElement {
           <div class="scope-wrap" id="scopeWrap">
             <canvas id="radarCanvas"></canvas>
             <div class="scope-hud-tl" id="hudTL"></div>
+            <div class="scope-hud-tr" id="hudClock">--:--</div>
             <div class="scope-hud-bl" id="hudBL">
               <span id="radarTime">NEXRAD LIVE</span>
               <div class="dbz-bar"></div>
               <span>dBZ</span>
+            </div>
+            <div class="scope-hud-br" id="hudBR">
+              <span class="alt-key"><span class="alt-dot" style="background:#f97316"></span>&lt;5k</span>
+              <span class="alt-key"><span class="alt-dot" style="background:#facc15"></span>&lt;12k</span>
+              <span class="alt-key"><span class="alt-dot" style="background:#4ade80"></span>&lt;25k</span>
+              <span class="alt-key"><span class="alt-dot" style="background:#38bdf8"></span>&lt;35k</span>
+              <span class="alt-key"><span class="alt-dot" style="background:#c084fc"></span>35k+</span>
             </div>
           </div>
           <div class="sidebar">
@@ -819,7 +865,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       const lon = Number(a.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
       const distMi = haversineMiles(hLat, hLon, lat, lon);
-      if (distMi > this._radiusMiles * 1.12) continue;
+      if (distMi > this._radiusMiles * 1.85) continue;
       const hex = String(a.hex || a.icao || a.id || `${lat}_${lon}`).toUpperCase();
       const callsign = String(a.flight || a.callsign || a.r || hex).trim() || hex;
       const alt = a.alt_baro === "ground" ? 0 : Number(a.alt_baro ?? a.alt ?? a.altitude ?? 0);
@@ -1037,7 +1083,7 @@ class FlightWeatherRadarCard extends HTMLElement {
     const my = e.clientY - rect.top;
     const cx = this._w / 2;
     const cy = this._h / 2;
-    const outerR = Math.min(this._w, this._h) * 0.415;
+    const outerR = Math.min(this._w, this._h) * (this._displayShape === "scope" ? 0.415 : 0.46);
     const pxPerMile = outerR / this._radiusMiles;
 
     let best = null;
@@ -1142,34 +1188,40 @@ class FlightWeatherRadarCard extends HTMLElement {
     const ctx = this._ctx;
     if (!ctx || !this._w || !this._h) return;
     const t = this._getTheme();
+    const isScope = this._displayShape === "scope";
     const cx = this._w / 2;
     const cy = this._h / 2;
-    const outerR = Math.min(this._w, this._h) * 0.415;
+    const outerR = Math.min(this._w, this._h) * (isScope ? 0.415 : 0.46);
+    const maxR = isScope ? outerR : Math.hypot(cx, cy);
     const pxPerMile = outerR / this._radiusMiles;
     const now = performance.now();
 
     ctx.fillStyle = t.bg;
     ctx.fillRect(0, 0, this._w, this._h);
 
-    // Outer ambient bezel halo
-    const halo = ctx.createRadialGradient(cx, cy, outerR * 0.85, cx, cy, outerR * 1.14);
-    halo.addColorStop(0, `rgba(${t.sweepRgb}, 0.14)`);
-    halo.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, this._w, this._h);
+    if (isScope) {
+      // Outer ambient bezel halo (circular scope mode only)
+      const halo = ctx.createRadialGradient(cx, cy, outerR * 0.85, cx, cy, outerR * 1.14);
+      halo.addColorStop(0, `rgba(${t.sweepRgb}, 0.14)`);
+      halo.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, this._w, this._h);
+    }
 
-    // Clipped scope interior
+    // Map & radar viewport (full-bleed rectangular by default, circular only if display_shape: "scope")
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
-    ctx.clip();
+    if (isScope) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.clip();
+    }
 
-    const scopeGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, outerR);
+    const scopeGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR);
     scopeGrad.addColorStop(0, t.scopeBg);
     scopeGrad.addColorStop(0.85, t.bg);
     scopeGrad.addColorStop(1, "#02050a");
     ctx.fillStyle = scopeGrad;
-    ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+    ctx.fillRect(0, 0, this._w, this._h);
 
     if (this._mapStyle !== "off") {
       if (this._mapStyle === "streets") {
@@ -1208,53 +1260,54 @@ class FlightWeatherRadarCard extends HTMLElement {
       );
     }
 
-    // Smooth Conic Phosphor Radar Sweep
+    // Smooth Conic Phosphor Radar Sweep (full-bleed to screen corners in rect mode)
     if (this._showSweep) {
       ctx.save();
       ctx.translate(cx, cy);
       if (typeof ctx.createConicGradient === "function") {
         const grad = ctx.createConicGradient(this._sweepAngle - 1.1, 0, 0);
         grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
-        grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.05)`);
-        grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.24)`);
-        grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.80)`);
+        grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.04)`);
+        grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.20)`);
+        grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.72)`);
         grad.addColorStop(0.18, `rgba(${t.sweepRgb}, 0)`);
         grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+        ctx.arc(0, 0, maxR, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.rotate(this._sweepAngle);
       ctx.strokeStyle = t.accent;
-      ctx.lineWidth = 1.7;
+      ctx.lineWidth = 1.6;
       ctx.shadowColor = t.accent;
       ctx.shadowBlur = 7;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(outerR, 0);
+      ctx.lineTo(maxR, 0);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Subtle CRT inner glass edge shadow
-    const edgeGrad = ctx.createRadialGradient(cx, cy, outerR * 0.86, cx, cy, outerR);
+    // Subtle edge vignette
+    const edgeGrad = ctx.createRadialGradient(cx, cy, maxR * 0.72, cx, cy, maxR);
     edgeGrad.addColorStop(0, "rgba(0,0,0,0)");
-    edgeGrad.addColorStop(1, "rgba(0,0,0,0.42)");
+    edgeGrad.addColorStop(1, isScope ? "rgba(0,0,0,0.42)" : "rgba(0,0,0,0.34)");
     ctx.fillStyle = edgeGrad;
-    ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+    ctx.fillRect(0, 0, this._w, this._h);
 
-    ctx.restore(); // unclip
+    ctx.restore(); // unclip (if scope mode)
 
-    // Radial spokes & proportional concentric range rings (5 / 15 / 25 / 35 mi for 35 mi radius)
+    // Radial spokes & proportional concentric range rings
     ctx.save();
     ctx.strokeStyle = t.crosshair;
     ctx.lineWidth = 1;
+    const spokeR = isScope ? outerR : maxR;
     for (let deg = 0; deg < 360; deg += 30) {
       const rad = (deg - 90) * DEG2RAD;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(rad) * 10, cy + Math.sin(rad) * 10);
-      ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+      ctx.lineTo(cx + Math.cos(rad) * spokeR, cy + Math.sin(rad) * spokeR);
       ctx.stroke();
     }
 
@@ -1278,37 +1331,93 @@ class FlightWeatherRadarCard extends HTMLElement {
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.strokeStyle = isOuter ? t.ringOuter : t.ring;
-      ctx.lineWidth = isOuter ? 2.0 : 1.05;
+      ctx.lineWidth = isOuter ? 1.8 : 1.05;
       ctx.setLineDash(isOuter ? [] : [4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = "rgba(4,8,16,0.85)";
-      ctx.fillRect(cx - 21, cy - r - 6.5, 42, 13);
+      // Place distance labels along the upper-north spoke (shifted down slightly at outer ring if near top edge)
+      const labelY = Math.max(24, cy - r);
+      ctx.fillStyle = "rgba(4,8,16,0.82)";
+      ctx.fillRect(cx - 20, labelY - 6.5, 40, 13);
       ctx.fillStyle = isOuter ? t.accent : t.text;
-      ctx.fillText(`${distVal}${unit}`, cx, cy - r);
+      ctx.fillText(`${distVal}${unit}`, cx, labelY);
     });
 
-    // Graduated 5° / 15° / 30° outer azimuth bezel
-    for (let deg = 0; deg < 360; deg += 5) {
-      const rad = (deg - 90) * DEG2RAD;
-      const isMajor = deg % 30 === 0;
-      const isMid = deg % 15 === 0;
-      const outer = outerR + (isMajor ? 7 : isMid ? 4.5 : 2.5);
-      ctx.strokeStyle = isMajor ? t.ringOuter : t.tick;
-      ctx.lineWidth = isMajor ? 1.5 : 1;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
-      ctx.lineTo(cx + Math.cos(rad) * outer, cy + Math.sin(rad) * outer);
-      ctx.stroke();
+    // In full-bleed rectangular mode, add subtle extended range rings into the wide left/right margins
+    if (!isScope) {
+      const stepMi = this._radiusMiles === 15 ? 5 : this._radiusMiles === 35 ? 10 : this._radiusMiles === 60 ? 15 : 30;
+      const maxEdgeMi = Math.hypot(cx, cy) / pxPerMile;
+      for (let extMi = this._radiusMiles + stepMi; extMi < maxEdgeMi; extMi += stepMi) {
+        const r = extMi * pxPerMile;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = t.crosshair;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Put extended distance pill on right horizontal axis if it fits cleanly
+        if (cx + r < this._w - 28) {
+          const distVal = Math.round(extMi * conv);
+          ctx.fillStyle = "rgba(4,8,16,0.75)";
+          ctx.fillRect(cx + r - 19, cy - 6.5, 38, 13);
+          ctx.fillStyle = t.muted;
+          ctx.fillText(`${distVal}${unit}`, cx + r, cy);
+        }
+      }
 
-      if (isMajor) {
-        const labelR = outerR + 15.5;
-        const isCard = deg % 90 === 0;
-        const lbl = deg === 0 ? "N" : deg === 90 ? "E" : deg === 180 ? "S" : deg === 270 ? "W" : String(deg).padStart(3, "0");
-        ctx.font = isCard ? "800 11.5px ui-monospace, monospace" : "600 9px ui-monospace, monospace";
-        ctx.fillStyle = isCard ? t.accent : t.muted;
-        ctx.fillText(lbl, cx + Math.cos(rad) * labelR, cy + Math.sin(rad) * labelR);
+      // Subtle compass ticks right on the primary range ring + N/E/S/W edge frame badges
+      for (let deg = 0; deg < 360; deg += 15) {
+        const rad = (deg - 90) * DEG2RAD;
+        const isMajor = deg % 30 === 0;
+        const inner = outerR - (isMajor ? 5 : 3);
+        ctx.strokeStyle = isMajor ? t.ringOuter : t.tick;
+        ctx.lineWidth = isMajor ? 1.3 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
+        ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+        ctx.stroke();
+      }
+
+      const cardinals = [
+        { lbl: "N", x: cx, y: 11 },
+        { lbl: "S", x: cx, y: this._h - 11 },
+        { lbl: "W", x: 12, y: cy },
+        { lbl: "E", x: this._w - 12, y: cy },
+      ];
+      ctx.font = "800 10px ui-monospace, monospace";
+      for (const c of cardinals) {
+        ctx.fillStyle = "rgba(4,8,16,0.82)";
+        ctx.fillRect(c.x - 9, c.y - 7, 18, 14);
+        ctx.strokeStyle = t.border;
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(c.x - 9, c.y - 7, 18, 14);
+        ctx.fillStyle = t.accent;
+        ctx.fillText(c.lbl, c.x, c.y);
+      }
+    } else {
+      // Graduated 5° / 15° / 30° outer azimuth bezel (circular scope mode)
+      for (let deg = 0; deg < 360; deg += 5) {
+        const rad = (deg - 90) * DEG2RAD;
+        const isMajor = deg % 30 === 0;
+        const isMid = deg % 15 === 0;
+        const outer = outerR + (isMajor ? 7 : isMid ? 4.5 : 2.5);
+        ctx.strokeStyle = isMajor ? t.ringOuter : t.tick;
+        ctx.lineWidth = isMajor ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+        ctx.lineTo(cx + Math.cos(rad) * outer, cy + Math.sin(rad) * outer);
+        ctx.stroke();
+
+        if (isMajor) {
+          const labelR = outerR + 15.5;
+          const isCard = deg % 90 === 0;
+          const lbl = deg === 0 ? "N" : deg === 90 ? "E" : deg === 180 ? "S" : deg === 270 ? "W" : String(deg).padStart(3, "0");
+          ctx.font = isCard ? "800 11.5px ui-monospace, monospace" : "600 9px ui-monospace, monospace";
+          ctx.fillStyle = isCard ? t.accent : t.muted;
+          ctx.fillText(lbl, cx + Math.cos(rad) * labelR, cy + Math.sin(rad) * labelR);
+        }
       }
     }
 
@@ -1339,8 +1448,12 @@ class FlightWeatherRadarCard extends HTMLElement {
 
     // Aircraft blips with sweep bloom, velocity vectors & corner-bracket reticle
     for (const ac of this._aircraft) {
-      if (ac.distMi > this._radiusMiles * 1.03) continue;
       const pt = this._latLonToPixel(ac.lat, ac.lon, cx, cy, pxPerMile);
+      if (isScope) {
+        if (ac.distMi > this._radiusMiles * 1.03) continue;
+      } else {
+        if (pt.x < -16 || pt.x > this._w + 16 || pt.y < -16 || pt.y > this._h + 16) continue;
+      }
       const col = altitudeColor(ac.alt, this._theme);
       const isSelected = ac.hex === this._selectedHex;
 
@@ -1418,12 +1531,14 @@ class FlightWeatherRadarCard extends HTMLElement {
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         const tw = ctx.measureText(label).width;
-        const lx = pt.x + 13, ly = pt.y - 9;
+        const flipLeft = pt.x + 13 + tw + 10 > this._w;
+        const lx = flipLeft ? pt.x - 13 - (tw + 7) : pt.x + 13;
+        const ly = Math.max(12, Math.min(this._h - 12, pt.y - 9));
         ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.45)";
         ctx.lineWidth = 0.9;
         ctx.beginPath();
-        ctx.moveTo(pt.x + 6, pt.y - 4);
-        ctx.lineTo(lx, ly);
+        ctx.moveTo(flipLeft ? pt.x - 6 : pt.x + 6, pt.y - 4);
+        ctx.lineTo(flipLeft ? lx + tw + 7 : lx, ly);
         ctx.stroke();
         ctx.fillStyle = "rgba(4, 8, 16, 0.88)";
         ctx.fillRect(lx, ly - 7, tw + 7, 14);
@@ -1441,7 +1556,11 @@ class FlightWeatherRadarCard extends HTMLElement {
     if (hud) {
       const { lat, lon } = this._getHomeCoords();
       const inRange = this._aircraft.filter((a) => a.distMi <= this._radiusMiles).length;
-      hud.innerHTML = `HOME ${lat.toFixed(3)}, ${lon.toFixed(3)}<br>${inRange} IN RANGE · ${this._feedSource}`;
+      hud.innerHTML = `HOME ${lat.toFixed(3)}, ${lon.toFixed(3)}<br>${inRange} IN ${this._radiusMiles}MI · ${this._feedSource}`;
+    }
+    const clk = this.shadowRoot.getElementById("hudClock");
+    if (clk) {
+      clk.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     }
   }
 }
@@ -1452,7 +1571,7 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "flight-weather-radar-card",
   name: "Flight Tracker & Weather Radar Card",
-  description: "120-mile tactical home radar scope with azimuth bezel, phosphor sweep, live ADS-B traffic, and animated NEXRAD weather radar.",
+  description: "Full-bleed 7-inch widescreen home airspace radar with Esri dark maps, phosphor sweep, live ADS-B traffic, and clutter-filtered NEXRAD weather.",
   preview: true,
 });
 

@@ -560,7 +560,7 @@
           const lat = Number(a.lat), lon = Number(a.lon);
           if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
           const distMi = haversineMi(state.lat, state.lon, lat, lon);
-          if (distMi > state.radiusMi * 1.12) continue;
+          if (distMi > state.radiusMi * 1.85) continue;
           const hex = String(a.hex || a.icao || `${lat}_${lon}`).toUpperCase();
           const callsign = String(a.flight || a.callsign || a.r || hex).trim() || hex;
           const alt = a.alt_baro === "ground" ? 0 : Number(a.alt_baro ?? a.alt ?? 0);
@@ -792,32 +792,20 @@
       function draw() {
         const t = THEMES[state.theme] || THEMES.modern;
         const cx = W / 2, cy = H / 2;
-        const outerR = Math.min(W, H) * 0.415;
+        const outerR = Math.min(W, H) * 0.46;
+        const maxR = Math.hypot(cx, cy);
         const pxPerMi = outerR / state.radiusMi;
         const now = performance.now();
 
         ctx.fillStyle = t.bg;
         ctx.fillRect(0, 0, W, H);
 
-        // Outer ambient bezel halo
-        const halo = ctx.createRadialGradient(cx, cy, outerR * 0.85, cx, cy, outerR * 1.14);
-        halo.addColorStop(0, `rgba(${t.sweepRgb}, 0.14)`);
-        halo.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = halo;
-        ctx.fillRect(0, 0, W, H);
-
-        // Clipped scope interior
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
-        ctx.clip();
-
-        const scopeGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, outerR);
+        const scopeGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR);
         scopeGrad.addColorStop(0, t.scopeBg);
         scopeGrad.addColorStop(0.85, t.bg);
         scopeGrad.addColorStop(1, "#02050a");
         ctx.fillStyle = scopeGrad;
-        ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+        ctx.fillRect(0, 0, W, H);
 
         if (state.mapStyle !== "off") {
           if (state.mapStyle === "streets") {
@@ -850,50 +838,49 @@
           drawTiles(cx, cy, outerR, (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${state.wxBust}`, state.wxCache, null, 0.70, true);
         }
 
-        // Smooth Conic Phosphor Sweep
+        // Smooth Conic Phosphor Sweep (full-bleed to corners)
         if (state.showSweep) {
           ctx.save();
           ctx.translate(cx, cy);
           if (typeof ctx.createConicGradient === "function") {
             const grad = ctx.createConicGradient(state.sweepAngle - 1.1, 0, 0);
             grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
-            grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.05)`);
-            grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.24)`);
-            grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.80)`);
+            grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.04)`);
+            grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.20)`);
+            grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.72)`);
             grad.addColorStop(0.18, `rgba(${t.sweepRgb}, 0)`);
             grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
             ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+            ctx.arc(0, 0, maxR, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.rotate(state.sweepAngle);
           ctx.strokeStyle = t.accent;
-          ctx.lineWidth = 1.7;
+          ctx.lineWidth = 1.6;
           ctx.shadowColor = t.accent;
           ctx.shadowBlur = 7;
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.lineTo(outerR, 0);
+          ctx.lineTo(maxR, 0);
           ctx.stroke();
           ctx.restore();
         }
 
-        const edgeGrad = ctx.createRadialGradient(cx, cy, outerR * 0.86, cx, cy, outerR);
+        const edgeGrad = ctx.createRadialGradient(cx, cy, maxR * 0.72, cx, cy, maxR);
         edgeGrad.addColorStop(0, "rgba(0,0,0,0)");
-        edgeGrad.addColorStop(1, "rgba(0,0,0,0.42)");
+        edgeGrad.addColorStop(1, "rgba(0,0,0,0.34)");
         ctx.fillStyle = edgeGrad;
-        ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
-        ctx.restore();
+        ctx.fillRect(0, 0, W, H);
 
-        // Radial spokes & proportional concentric range rings (5 / 15 / 25 / 35 mi for 35 mi radius)
+        // Radial spokes & proportional concentric range rings
         ctx.strokeStyle = t.crosshair;
         ctx.lineWidth = 1;
         for (let d = 0; d < 360; d += 30) {
           const rad = (d - 90) * DEG2RAD;
           ctx.beginPath();
           ctx.moveTo(cx + Math.cos(rad) * 10, cy + Math.sin(rad) * 10);
-          ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+          ctx.lineTo(cx + Math.cos(rad) * maxR, cy + Math.sin(rad) * maxR);
           ctx.stroke();
         }
 
@@ -904,7 +891,7 @@
           state.radiusMi === 120 ? [30, 60, 90, 120] :
           [state.radiusMi * 0.25, state.radiusMi * 0.5, state.radiusMi * 0.75, state.radiusMi];
 
-        ctx.font = "700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         rings.forEach((mi, idx) => {
@@ -913,37 +900,64 @@
           ctx.beginPath();
           ctx.arc(cx, cy, r, 0, Math.PI * 2);
           ctx.strokeStyle = isOuter ? t.ringOuter : t.ring;
-          ctx.lineWidth = isOuter ? 2.0 : 1.05;
+          ctx.lineWidth = isOuter ? 1.8 : 1.05;
           ctx.setLineDash(isOuter ? [] : [4, 4]);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = "rgba(4,8,16,0.85)";
-          ctx.fillRect(cx - 21, cy - r - 6.5, 42, 13);
+          const labelY = Math.max(24, cy - r);
+          ctx.fillStyle = "rgba(4,8,16,0.82)";
+          ctx.fillRect(cx - 20, labelY - 6.5, 40, 13);
           ctx.fillStyle = isOuter ? t.accent : t.text;
-          ctx.fillText(`${Math.round(mi)}mi`, cx, cy - r);
+          ctx.fillText(`${Math.round(mi)}mi`, cx, labelY);
         });
 
-        // Graduated 5° / 15° / 30° outer azimuth bezel
-        for (let deg = 0; deg < 360; deg += 5) {
+        // Subtle extended widescreen rings beyond primary radius
+        const stepMi = state.radiusMi === 15 ? 5 : state.radiusMi === 35 ? 10 : state.radiusMi === 60 ? 15 : 30;
+        const maxEdgeMi = maxR / pxPerMi;
+        for (let extMi = state.radiusMi + stepMi; extMi < maxEdgeMi; extMi += stepMi) {
+          const r = extMi * pxPerMi;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.strokeStyle = t.crosshair;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (cx + r < W - 28) {
+            ctx.fillStyle = "rgba(4,8,16,0.75)";
+            ctx.fillRect(cx + r - 19, cy - 6.5, 38, 13);
+            ctx.fillStyle = t.muted;
+            ctx.fillText(`${Math.round(extMi)}mi`, cx + r, cy);
+          }
+        }
+
+        // Compass ticks on primary ring + N/E/S/W edge frame badges
+        for (let deg = 0; deg < 360; deg += 15) {
           const rad = (deg - 90) * DEG2RAD;
           const isMajor = deg % 30 === 0;
-          const isMid = deg % 15 === 0;
-          const outer = outerR + (isMajor ? 7 : isMid ? 4.5 : 2.5);
+          const inner = outerR - (isMajor ? 5 : 3);
           ctx.strokeStyle = isMajor ? t.ringOuter : t.tick;
-          ctx.lineWidth = isMajor ? 1.5 : 1;
+          ctx.lineWidth = isMajor ? 1.3 : 0.9;
           ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
-          ctx.lineTo(cx + Math.cos(rad) * outer, cy + Math.sin(rad) * outer);
+          ctx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
+          ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
           ctx.stroke();
-
-          if (isMajor) {
-            const labelR = outerR + 15.5;
-            const isCard = deg % 90 === 0;
-            const lbl = deg === 0 ? "N" : deg === 90 ? "E" : deg === 180 ? "S" : deg === 270 ? "W" : String(deg).padStart(3, "0");
-            ctx.font = isCard ? "800 12px ui-monospace, monospace" : "600 9.5px ui-monospace, monospace";
-            ctx.fillStyle = isCard ? t.accent : t.muted;
-            ctx.fillText(lbl, cx + Math.cos(rad) * labelR, cy + Math.sin(rad) * labelR);
-          }
+        }
+        const cardinals = [
+          { lbl: "N", x: cx, y: 11 },
+          { lbl: "S", x: cx, y: H - 11 },
+          { lbl: "W", x: 12, y: cy },
+          { lbl: "E", x: W - 12, y: cy },
+        ];
+        ctx.font = "800 10px ui-monospace, monospace";
+        for (const c of cardinals) {
+          ctx.fillStyle = "rgba(4,8,16,0.82)";
+          ctx.fillRect(c.x - 9, c.y - 7, 18, 14);
+          ctx.strokeStyle = t.border;
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(c.x - 9, c.y - 7, 18, 14);
+          ctx.fillStyle = t.accent;
+          ctx.fillText(c.lbl, c.x, c.y);
         }
 
         // Expanding home ping + diamond crosshair
@@ -973,8 +987,8 @@
 
         // Aircraft blips with sweep bloom, velocity vector, corner-bracket lock & silhouettes
         for (const ac of state.aircraft) {
-          if (ac.distMi > state.radiusMi * 1.03) continue;
           const pt = toPx(ac.lat, ac.lon, cx, cy, pxPerMi);
+          if (pt.x < -16 || pt.x > W + 16 || pt.y < -16 || pt.y > H + 16) continue;
           const col = altColor(ac.alt);
           const sel = ac.hex === state.selectedHex;
 
@@ -1046,12 +1060,14 @@
           ctx.font = sel ? "700 10.5px ui-monospace, monospace" : "700 9.5px ui-monospace, monospace";
           ctx.textAlign = "left";
           const tw = ctx.measureText(tag).width;
-          const lx = pt.x + 13, ly = pt.y - 9;
+          const flipLeft = pt.x + 13 + tw + 10 > W;
+          const lx = flipLeft ? pt.x - 13 - (tw + 7) : pt.x + 13;
+          const ly = Math.max(12, Math.min(H - 12, pt.y - 9));
           ctx.strokeStyle = sel ? t.accent : "rgba(148,163,184,0.45)";
           ctx.lineWidth = 0.9;
           ctx.beginPath();
-          ctx.moveTo(pt.x + 6, pt.y - 4);
-          ctx.lineTo(lx, ly);
+          ctx.moveTo(flipLeft ? pt.x - 6 : pt.x + 6, pt.y - 4);
+          ctx.lineTo(flipLeft ? lx + tw + 7 : lx, ly);
           ctx.stroke();
           ctx.fillStyle = "rgba(4,8,16,0.88)";
           ctx.fillRect(lx, ly - 7, tw + 7, 14);
@@ -1072,7 +1088,7 @@
         const rect = canvas.getBoundingClientRect();
         const mx = e.clientX - rect.left, my = e.clientY - rect.top;
         const cx = W / 2, cy = H / 2;
-        const pxPerMi = (Math.min(W, H) * 0.415) / state.radiusMi;
+        const pxPerMi = (Math.min(W, H) * 0.46) / state.radiusMi;
         let best = null, bestD = 30;
         for (const ac of state.aircraft) {
           const p = toPx(ac.lat, ac.lon, cx, cy, pxPerMi);
