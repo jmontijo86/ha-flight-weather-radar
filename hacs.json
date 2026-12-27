@@ -1,6 +1,7 @@
 {
   "name": "Flight Tracker & Weather Radar Card",
   "filename": "flight-weather-radar-card.js",
+  "content_in_root": true,
   "render_readme": true,
   "homeassistant": "2024.1.0"
 }
