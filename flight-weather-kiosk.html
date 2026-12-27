@@ -313,8 +313,8 @@
           bg: "#040810", scopeBg: "#06101e", panel: "#0a1220", panelAlt: "#0f1a2d",
           border: "rgba(56,189,248,0.25)", ring: "rgba(56,189,248,0.34)",
           ringOuter: "rgba(56,189,248,0.86)", crosshair: "rgba(56,189,248,0.16)",
-          tick: "rgba(125,211,252,0.52)", sweepRgb: "56, 189, 248", home: "#38bdf8",
-          text: "#e6eef8", muted: "#849bb8", accent: "#38bdf8",
+          tick: "rgba(125,211,252,0.52)", sweepRgb: "30, 232, 108", sweepBeam: "#38ff84", sweepCore: "#d8ffe6",
+          home: "#38bdf8", text: "#e6eef8", muted: "#849bb8", accent: "#38bdf8",
           tileFilter: "sepia(0.32) hue-rotate(176deg) saturate(1.9) brightness(0.76) contrast(1.28)",
           roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.08) contrast(1.15)",
           labelFilter: "brightness(1.22) contrast(1.12)",
@@ -323,8 +323,8 @@
           bg: "#020a05", scopeBg: "#04140a", panel: "#06150b", panelAlt: "#091e10",
           border: "rgba(34,197,94,0.28)", ring: "rgba(34,197,94,0.34)",
           ringOuter: "rgba(74,222,128,0.88)", crosshair: "rgba(34,197,94,0.16)",
-          tick: "rgba(134,239,172,0.52)", sweepRgb: "74, 222, 128", home: "#4ade80",
-          text: "#dcfce7", muted: "#6ea881", accent: "#4ade80",
+          tick: "rgba(134,239,172,0.52)", sweepRgb: "34, 238, 114", sweepBeam: "#4ade80", sweepCore: "#dcfce7",
+          home: "#4ade80", text: "#dcfce7", muted: "#6ea881", accent: "#4ade80",
           tileFilter: "brightness(0.75) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.2)",
           roadFilter: "sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.95)",
           labelFilter: "sepia(0.7) hue-rotate(75deg) brightness(1.15)",
@@ -333,8 +333,8 @@
           bg: "#0c0702", scopeBg: "#150e04", panel: "#181005", panelAlt: "#221708",
           border: "rgba(245,158,11,0.28)", ring: "rgba(245,158,11,0.34)",
           ringOuter: "rgba(251,191,36,0.88)", crosshair: "rgba(245,158,11,0.16)",
-          tick: "rgba(253,224,71,0.50)", sweepRgb: "251, 191, 36", home: "#fbbf24",
-          text: "#fef3c7", muted: "#b5955a", accent: "#fbbf24",
+          tick: "rgba(253,224,71,0.50)", sweepRgb: "251, 191, 36", sweepBeam: "#fbbf24", sweepCore: "#fef3c7",
+          home: "#fbbf24", text: "#fef3c7", muted: "#b5955a", accent: "#fbbf24",
           tileFilter: "brightness(0.8) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.2)",
           roadFilter: "sepia(1) hue-rotate(8deg) saturate(2.8) brightness(1.05)",
           labelFilter: "sepia(0.8) hue-rotate(5deg) brightness(1.18)",
@@ -724,25 +724,45 @@
           img.onload = () => {
             if (filterClutter) {
               try {
+                const w = img.naturalWidth || 256;
+                const h = img.naturalHeight || 256;
                 const c = document.createElement("canvas");
-                c.width = img.naturalWidth || 256;
-                c.height = img.naturalHeight || 256;
+                c.width = w;
+                c.height = h;
                 const cx2 = c.getContext("2d", { willReadFrequently: true });
                 cx2.drawImage(img, 0, 0);
-                const id = cx2.getImageData(0, 0, c.width, c.height);
+                const id = cx2.getImageData(0, 0, w, h);
                 const d = id.data;
-                for (let i = 0; i < d.length; i += 4) {
-                  const a = d[i + 3];
-                  if (a === 0) continue;
+                const mask = new Uint8Array(w * h);
+                for (let p = 0; p < w * h; p++) {
+                  const i = p * 4;
+                  if (d[i + 3] === 0) continue;
                   const r = d[i], g = d[i + 1], b = d[i + 2];
-                  const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
-                  const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                  const chroma = max - min;
-                  const isGrayOrOlive = chroma < 52;
-                  const isMuddyClutter = r > 55 && g > 55 && b < 115 && (g - r) < 46 && r < 185;
-                  const isFaintHaze = b > r && chroma < 85 && max < 165;
-                  if (isGrayOrOlive || isMuddyClutter || isFaintHaze) {
+                  const isGreen = g >= 95 && (g - r) >= 40 && (g - b) >= 35;
+                  const isYellowOrange = r >= 185 && g >= 95 && b <= 85 && (r - b) >= 110;
+                  const isRed = r >= 145 && (r - g) >= 75 && (r - b) >= 75;
+                  const isMagenta = r >= 135 && b >= 135 && g <= 115 && (r - g) >= 45 && (b - g) >= 45;
+                  if (isGreen || isYellowOrange || isRed || isMagenta) {
+                    mask[p] = 1;
+                  } else {
                     d[i + 3] = 0;
+                  }
+                }
+                for (let y = 0; y < h; y++) {
+                  for (let x = 0; x < w; x++) {
+                    const idx = y * w + x;
+                    if (!mask[idx]) continue;
+                    let nbrs = 0;
+                    for (let dy = -1; dy <= 1; dy++) {
+                      const ny = y + dy;
+                      if (ny < 0 || ny >= h) continue;
+                      for (let dx = -1; dx <= 1; dx++) {
+                        const nx = x + dx;
+                        if (nx < 0 || nx >= w || (dx === 0 && dy === 0)) continue;
+                        if (mask[ny * w + nx]) nbrs++;
+                      }
+                    }
+                    if (nbrs < 2) d[idx * 4 + 3] = 0;
                   }
                 }
                 cx2.putImageData(id, 0, 0);
@@ -838,17 +858,19 @@
           drawTiles(cx, cy, outerR, (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${state.wxBust}`, state.wxCache, null, 0.70, true);
         }
 
-        // Smooth Conic Phosphor Sweep (full-bleed to corners)
+        // Smooth Broadcast TV Doppler Sweep (luminous emerald-green wedge + glowing beam)
         if (state.showSweep) {
+          const beamCol = t.sweepBeam || t.accent;
+          const coreCol = t.sweepCore || "#ffffff";
           ctx.save();
           ctx.translate(cx, cy);
           if (typeof ctx.createConicGradient === "function") {
-            const grad = ctx.createConicGradient(state.sweepAngle - 1.1, 0, 0);
+            const grad = ctx.createConicGradient(state.sweepAngle - 1.15, 0, 0);
             grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
-            grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.04)`);
-            grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.20)`);
-            grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.72)`);
-            grad.addColorStop(0.18, `rgba(${t.sweepRgb}, 0)`);
+            grad.addColorStop(0.08, `rgba(${t.sweepRgb}, 0.03)`);
+            grad.addColorStop(0.16, `rgba(${t.sweepRgb}, 0.16)`);
+            grad.addColorStop(0.181, `rgba(${t.sweepRgb}, 0.56)`);
+            grad.addColorStop(0.185, `rgba(${t.sweepRgb}, 0)`);
             grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
             ctx.fillStyle = grad;
             ctx.beginPath();
@@ -856,10 +878,17 @@
             ctx.fill();
           }
           ctx.rotate(state.sweepAngle);
-          ctx.strokeStyle = t.accent;
-          ctx.lineWidth = 1.6;
-          ctx.shadowColor = t.accent;
-          ctx.shadowBlur = 7;
+          ctx.strokeStyle = beamCol;
+          ctx.lineWidth = 2.4;
+          ctx.shadowColor = beamCol;
+          ctx.shadowBlur = 11;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(maxR, 0);
+          ctx.stroke();
+          ctx.strokeStyle = coreCol;
+          ctx.lineWidth = 0.9;
+          ctx.shadowBlur = 0;
           ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(maxR, 0);
@@ -1174,10 +1203,10 @@
         if (ts - lastTs >= 40) {
           const dt = Math.min(0.2, (ts - (lastTs || ts)) / 1000);
           lastTs = ts;
-          if (state.showSweep) state.sweepAngle = (state.sweepAngle + dt * 1.05) % (Math.PI * 2);
+          if (state.showSweep) state.sweepAngle = (state.sweepAngle + dt * 0.38) % (Math.PI * 2);
 
           if (state.showWx) {
-            const hold = state.wxIdx === NEXRAD_LAYERS.length - 1 ? 1800 : 750;
+            const hold = state.wxIdx === NEXRAD_LAYERS.length - 1 ? 2200 : 900;
             if (ts - state.wxTick > hold) {
               state.wxTick = ts;
               state.wxIdx = (state.wxIdx + 1) % NEXRAD_LAYERS.length;

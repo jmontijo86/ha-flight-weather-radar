@@ -14,7 +14,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.5.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -44,7 +44,9 @@ const THEMES = {
     ringOuter: "rgba(56, 189, 248, 0.82)",
     crosshair: "rgba(56, 189, 248, 0.14)",
     tick: "rgba(125, 211, 252, 0.48)",
-    sweepRgb: "56, 189, 248",
+    sweepRgb: "30, 232, 108",
+    sweepBeam: "#38ff84",
+    sweepCore: "#d8ffe6",
     home: "#38bdf8",
     text: "#e6eef8",
     muted: "#849bb8",
@@ -63,7 +65,9 @@ const THEMES = {
     ringOuter: "rgba(74, 222, 128, 0.85)",
     crosshair: "rgba(34, 197, 94, 0.16)",
     tick: "rgba(134, 239, 172, 0.50)",
-    sweepRgb: "74, 222, 128",
+    sweepRgb: "34, 238, 114",
+    sweepBeam: "#4ade80",
+    sweepCore: "#dcfce7",
     home: "#4ade80",
     text: "#dcfce7",
     muted: "#6ea881",
@@ -83,6 +87,8 @@ const THEMES = {
     crosshair: "rgba(245, 158, 11, 0.16)",
     tick: "rgba(253, 224, 71, 0.48)",
     sweepRgb: "251, 191, 36",
+    sweepBeam: "#fbbf24",
+    sweepCore: "#fef3c7",
     home: "#fbbf24",
     text: "#fef3c7",
     muted: "#b5955a",
@@ -935,11 +941,12 @@ class FlightWeatherRadarCard extends HTMLElement {
 
   _stepSimulation(dt, ts) {
     if (this._showSweep) {
-      this._sweepAngle = (this._sweepAngle + dt * 1.05) % (Math.PI * 2);
+      // Smooth local TV Doppler sweep (~16.5 sec per full 360° revolution)
+      this._sweepAngle = (this._sweepAngle + dt * 0.38) % (Math.PI * 2);
     }
 
     if (this._showWeather && this._radarPlaying) {
-      const hold = this._radarFrameIdx === IEM_NEXRAD_LAYERS.length - 1 ? 1800 : 750;
+      const hold = this._radarFrameIdx === IEM_NEXRAD_LAYERS.length - 1 ? 2200 : 900;
       if (ts - this._lastRadarTick > hold) {
         this._lastRadarTick = ts;
         this._radarFrameIdx = (this._radarFrameIdx + 1) % IEM_NEXRAD_LAYERS.length;
@@ -1108,26 +1115,48 @@ class FlightWeatherRadarCard extends HTMLElement {
       img.onload = () => {
         if (filterClutter) {
           try {
+            const w = img.naturalWidth || 256;
+            const h = img.naturalHeight || 256;
             const c = document.createElement("canvas");
-            c.width = img.naturalWidth || 256;
-            c.height = img.naturalHeight || 256;
+            c.width = w;
+            c.height = h;
             const cx2 = c.getContext("2d", { willReadFrequently: true });
             cx2.drawImage(img, 0, 0);
-            const id = cx2.getImageData(0, 0, c.width, c.height);
+            const id = cx2.getImageData(0, 0, w, h);
             const d = id.data;
-            for (let i = 0; i < d.length; i += 4) {
-              const a = d[i + 3];
-              if (a === 0) continue;
+            const mask = new Uint8Array(w * h);
+            // TV-grade >=20 dBZ precipitation whitelist: keep only vivid green, yellow, orange, red & magenta echoes
+            // (eliminates all <20 dBZ clear-air olive, tan, gray & steel-blue ground clutter around radar domes)
+            for (let p = 0; p < w * h; p++) {
+              const i = p * 4;
+              if (d[i + 3] === 0) continue;
               const r = d[i], g = d[i + 1], b = d[i + 2];
-              const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
-              const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
-              const chroma = max - min;
-              // Strip low-dBZ (<18 dBZ) clear-air static, ground clutter & olive/gray speckles
-              const isGrayOrOlive = chroma < 52;
-              const isMuddyClutter = r > 55 && g > 55 && b < 115 && (g - r) < 46 && r < 185;
-              const isFaintHaze = b > r && chroma < 85 && max < 165;
-              if (isGrayOrOlive || isMuddyClutter || isFaintHaze) {
+              const isGreen = g >= 95 && (g - r) >= 40 && (g - b) >= 35;
+              const isYellowOrange = r >= 185 && g >= 95 && b <= 85 && (r - b) >= 110;
+              const isRed = r >= 145 && (r - g) >= 75 && (r - b) >= 75;
+              const isMagenta = r >= 135 && b >= 135 && g <= 115 && (r - g) >= 45 && (b - g) >= 45;
+              if (isGreen || isYellowOrange || isRed || isMagenta) {
+                mask[p] = 1;
+              } else {
                 d[i + 3] = 0;
+              }
+            }
+            // 3x3 despeckle pass: remove isolated 1-2px radar glitches while keeping real showers & storm cells
+            for (let y = 0; y < h; y++) {
+              for (let x = 0; x < w; x++) {
+                const idx = y * w + x;
+                if (!mask[idx]) continue;
+                let nbrs = 0;
+                for (let dy = -1; dy <= 1; dy++) {
+                  const ny = y + dy;
+                  if (ny < 0 || ny >= h) continue;
+                  for (let dx = -1; dx <= 1; dx++) {
+                    const nx = x + dx;
+                    if (nx < 0 || nx >= w || (dx === 0 && dy === 0)) continue;
+                    if (mask[ny * w + nx]) nbrs++;
+                  }
+                }
+                if (nbrs < 2) d[idx * 4 + 3] = 0;
               }
             }
             cx2.putImageData(id, 0, 0);
@@ -1260,17 +1289,19 @@ class FlightWeatherRadarCard extends HTMLElement {
       );
     }
 
-    // Smooth Conic Phosphor Radar Sweep (full-bleed to screen corners in rect mode)
+    // Smooth Broadcast TV Doppler Radar Sweep (luminous emerald-green wedge + glowing beam)
     if (this._showSweep) {
+      const beamCol = t.sweepBeam || t.accent;
+      const coreCol = t.sweepCore || "#ffffff";
       ctx.save();
       ctx.translate(cx, cy);
       if (typeof ctx.createConicGradient === "function") {
-        const grad = ctx.createConicGradient(this._sweepAngle - 1.1, 0, 0);
+        const grad = ctx.createConicGradient(this._sweepAngle - 1.15, 0, 0);
         grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
-        grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.04)`);
-        grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.20)`);
-        grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.72)`);
-        grad.addColorStop(0.18, `rgba(${t.sweepRgb}, 0)`);
+        grad.addColorStop(0.08, `rgba(${t.sweepRgb}, 0.03)`);
+        grad.addColorStop(0.16, `rgba(${t.sweepRgb}, 0.16)`);
+        grad.addColorStop(0.181, `rgba(${t.sweepRgb}, 0.56)`);
+        grad.addColorStop(0.185, `rgba(${t.sweepRgb}, 0)`);
         grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -1278,10 +1309,19 @@ class FlightWeatherRadarCard extends HTMLElement {
         ctx.fill();
       }
       ctx.rotate(this._sweepAngle);
-      ctx.strokeStyle = t.accent;
-      ctx.lineWidth = 1.6;
-      ctx.shadowColor = t.accent;
-      ctx.shadowBlur = 7;
+      // Outer glowing Doppler beam halo
+      ctx.strokeStyle = beamCol;
+      ctx.lineWidth = 2.4;
+      ctx.shadowColor = beamCol;
+      ctx.shadowBlur = 11;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(maxR, 0);
+      ctx.stroke();
+      // Crisp bright broadcast beam core
+      ctx.strokeStyle = coreCol;
+      ctx.lineWidth = 0.9;
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(maxR, 0);
