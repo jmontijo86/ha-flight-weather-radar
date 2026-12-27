@@ -6,15 +6,15 @@
  *
  * Features:
  * - Auto-centers on Home Assistant's configured home coordinates (hass.config.latitude / longitude)
- * - 120-mile default radius (240-mile diameter) with 4 concentric range rings (30 / 60 / 90 / 120 mi)
+ * - 35-mile default radius (70-mile diameter) with proportional concentric rings (5 / 15 / 25 / 35 mi)
  * - Tactical radar graphic: graduated 5°/15°/30° azimuth bezel, smooth conic phosphor sweep with
  *   aircraft blip bloom, expanding home ping + crosshair, velocity vectors, corner-bracket target lock,
  *   and category-aware silhouettes (jet / heavy / prop / helicopter)
- * - Live animated NOAA/IEM NEXRAD weather radar tiles + CartoDB Dark Matter basemap
- * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> Demo)
+ * - Live animated NOAA/IEM NEXRAD weather radar tiles (with clear-air clutter filtering) + Esri ArcGIS basemap
+ * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.2.2";
+const CARD_VERSION = "1.3.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -49,7 +49,9 @@ const THEMES = {
     text: "#e6eef8",
     muted: "#849bb8",
     accent: "#38bdf8",
-    tileFilter: "brightness(1.12) contrast(1.15) saturate(0.95)",
+    tileFilter: "sepia(0.32) hue-rotate(176deg) saturate(1.9) brightness(0.76) contrast(1.28)",
+    roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.08) contrast(1.15)",
+    labelFilter: "brightness(1.22) contrast(1.12)",
   },
   atc: {
     name: "ATC Green",
@@ -66,7 +68,9 @@ const THEMES = {
     text: "#dcfce7",
     muted: "#6ea881",
     accent: "#4ade80",
-    tileFilter: "brightness(0.85) sepia(1) hue-rotate(85deg) saturate(1.3)",
+    tileFilter: "brightness(0.75) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.2)",
+    roadFilter: "sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.95)",
+    labelFilter: "sepia(0.7) hue-rotate(75deg) brightness(1.15)",
   },
   amber: {
     name: "Amber",
@@ -83,7 +87,9 @@ const THEMES = {
     text: "#fef3c7",
     muted: "#b5955a",
     accent: "#fbbf24",
-    tileFilter: "brightness(0.9) sepia(1) hue-rotate(5deg) saturate(1.4)",
+    tileFilter: "brightness(0.8) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.2)",
+    roadFilter: "sepia(1) hue-rotate(8deg) saturate(2.8) brightness(1.05)",
+    labelFilter: "sepia(0.8) hue-rotate(5deg) brightness(1.18)",
   },
 };
 
@@ -471,6 +477,7 @@ class FlightWeatherRadarCard extends HTMLElement {
             <button id="btnWx" class="active" title="Toggle weather radar">WX</button>
             <button id="btnSweep" class="active" title="Toggle radar sweep">SWP</button>
             <button id="btnTheme" title="Switch radar theme">THM</button>
+            <button id="btnSim" title="Toggle simulated demo flights">SIM</button>
           </div>
         </div>
         <div class="main">
@@ -550,6 +557,17 @@ class FlightWeatherRadarCard extends HTMLElement {
       this._applyTheme();
     });
 
+    this.shadowRoot.getElementById("btnSim").addEventListener("click", () => {
+      this._demoMode = !this._demoMode;
+      this._trails.clear();
+      if (!this._demoMode) {
+        this._aircraft = [];
+        this._demoPlanes = null;
+      }
+      this._updateControlsUI();
+      this._fetchFlights();
+    });
+
     this._canvas.addEventListener("click", (e) => this._handleCanvasClick(e));
 
     this._resizeObserver = new ResizeObserver(() => this._resizeCanvas());
@@ -582,6 +600,8 @@ class FlightWeatherRadarCard extends HTMLElement {
     mapBtn.textContent = this._mapStyle === "streets" ? "STR" : "MAP";
     this.shadowRoot.getElementById("btnWx").classList.toggle("active", this._showWeather);
     this.shadowRoot.getElementById("btnSweep").classList.toggle("active", this._showSweep);
+    const simBtn = this.shadowRoot.getElementById("btnSim");
+    if (simBtn) simBtn.classList.toggle("active", this._demoMode);
     this.shadowRoot.getElementById("hudBL").style.display = this._showWeather ? "flex" : "none";
   }
 
@@ -647,7 +667,8 @@ class FlightWeatherRadarCard extends HTMLElement {
   async _fetchFlights() {
     if (this._demoMode) {
       this._ensureDemoPlanes();
-      this._feedSource = "DEMO";
+      this._feedSource = "SIM DEMO";
+      this._feedError = null;
       this._updateStatusDot();
       return;
     }
@@ -659,7 +680,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       flightState?.attributes?.ac ||
       flightState?.attributes?.flights;
     if (Array.isArray(haList)) {
-      this._ingestAircraft(haList, "HA SENSOR");
+      this._ingestAircraft(haList, "HA LIVE");
       return;
     }
 
@@ -674,41 +695,60 @@ class FlightWeatherRadarCard extends HTMLElement {
           return;
         }
       } catch (err) {
-        this._feedError = err.message;
+        this._feedError = `Local ADS-B: ${err.message}`;
       }
     }
 
-    try {
-      const rDegLat = (this._radiusMiles * 1.1) / 69.0;
-      const rDegLon = rDegLat / Math.max(0.2, Math.cos(lat * DEG2RAD));
-      const url = `https://opensky-network.org/api/states/all?lamin=${(lat - rDegLat).toFixed(4)}&lomin=${(lon - rDegLon).toFixed(4)}&lamax=${(lat + rDegLat).toFixed(4)}&lomax=${(lon + rDegLon).toFixed(4)}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        const states = Array.isArray(data.states) ? data.states : [];
-        const normalized = states
-          .filter((s) => s[5] != null && s[6] != null)
-          .map((s) => ({
-            hex: s[0],
-            flight: (s[1] || s[0] || "").trim(),
-            lon: s[5],
-            lat: s[6],
-            alt_baro: s[7] != null ? Math.round(s[7] * 3.28084) : null,
-            gs: s[9] != null ? Math.round(s[9] * 1.94384) : null,
-            track: s[10] != null ? Math.round(s[10]) : 0,
-            baro_rate: s[11] != null ? Math.round(s[11] * 196.85) : 0,
-            squawk: s[14] || "",
-            t: "",
-            r: "",
-          }));
-        this._ingestAircraft(normalized, "OPENSKY");
-        return;
+    // Direct OpenSky Network bounding box (respects 60s cooldown on HTTP 429)
+    const now = Date.now();
+    if (!this._openskyBackoffUntil || now >= this._openskyBackoffUntil) {
+      try {
+        const rDegLat = (this._radiusMiles * 1.1) / 69.0;
+        const rDegLon = rDegLat / Math.max(0.2, Math.cos(lat * DEG2RAD));
+        const url = `https://opensky-network.org/api/states/all?lamin=${(lat - rDegLat).toFixed(4)}&lomin=${(lon - rDegLon).toFixed(4)}&lamax=${(lat + rDegLat).toFixed(4)}&lomax=${(lon + rDegLon).toFixed(4)}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          const states = Array.isArray(data.states) ? data.states : [];
+          const normalized = states
+            .filter((s) => s[5] != null && s[6] != null)
+            .map((s) => ({
+              hex: s[0],
+              flight: (s[1] || s[0] || "").trim(),
+              lon: s[5],
+              lat: s[6],
+              alt_baro: s[7] != null ? Math.round(s[7] * 3.28084) : null,
+              gs: s[9] != null ? Math.round(s[9] * 1.94384) : null,
+              track: s[10] != null ? Math.round(s[10]) : 0,
+              baro_rate: s[11] != null ? Math.round(s[11] * 196.85) : 0,
+              squawk: s[14] || "",
+              t: "",
+              r: "",
+            }));
+          this._ingestAircraft(normalized, "OPENSKY LIVE");
+          return;
+        } else if (res.status === 429) {
+          this._openskyBackoffUntil = now + 60000;
+          this._feedError = "OpenSky rate-limited (429). Add sensor.nearby_flights in configuration.yaml for unlimited 15s adsb.lol updates.";
+          this._feedSource = "RATE LIMIT";
+        } else {
+          this._feedError = `OpenSky HTTP ${res.status}`;
+          this._feedSource = `HTTP ${res.status}`;
+        }
+      } catch (err) {
+        this._openskyBackoffUntil = now + 45000;
+        this._feedError = "Browser blocked OpenSky (CORS/network). Add sensor.nearby_flights in configuration.yaml — or tap SIM to preview.";
+        this._feedSource = "NO FEED";
       }
-    } catch (err) {
-      this._feedError = err.message;
     }
 
     this._updateStatusDot();
+    if (this._aircraft.length === 0) {
+      const listEl = this.shadowRoot.getElementById("flightList");
+      if (listEl && this._feedError) {
+        listEl.innerHTML = `<div class="empty">${this._feedError}</div>`;
+      }
+    }
   }
 
   async _fetchLocalWeather() {
@@ -833,12 +873,16 @@ class FlightWeatherRadarCard extends HTMLElement {
     if (this._demoPlanes) return;
     const { lat, lon } = this._getHomeCoords();
     const samples = [
-      { hex: "A51D02", flight: "UAL428", t: "B738", r: "N37267", alt_baro: 14200, gs: 335, track: 62, baro_rate: 1400, dLat: -0.45, dLon: -0.62 },
-      { hex: "A19F44", flight: "DAL1192", t: "A321", r: "N315DN", alt_baro: 28400, gs: 455, track: 245, baro_rate: 0, dLat: 0.72, dLon: 0.88 },
-      { hex: "A88B11", flight: "SWA204", t: "B38M", r: "N8712L", alt_baro: 9800, gs: 278, track: 138, baro_rate: -900, dLat: 0.50, dLon: -0.58 },
-      { hex: "A44C90", flight: "LIFE1", t: "EC35", r: "N911LF", alt_baro: 1850, gs: 128, track: 15, baro_rate: 0, dLat: -0.16, dLon: 0.14 },
-      { hex: "A72E03", flight: "FDX812", t: "B763", r: "N142FE", alt_baro: 35000, gs: 492, track: 285, baro_rate: 0, dLat: -0.95, dLon: 0.76 },
-      { hex: "A33C18", flight: "N428SP", t: "C172", r: "N428SP", alt_baro: 4600, gs: 112, track: 320, baro_rate: 250, dLat: -0.32, dLon: 0.44 },
+      { hex: "A51D02", flight: "UAL428", t: "B738", r: "N37267", alt_baro: 14200, gs: 335, track: 62, baro_rate: 1400, squawk: "3214", dLat: -0.14, dLon: -0.22 },
+      { hex: "A19F44", flight: "DAL1192", t: "A321", r: "N315DN", alt_baro: 28400, gs: 455, track: 245, baro_rate: 0, squawk: "4521", dLat: 0.24, dLon: 0.28 },
+      { hex: "A88B11", flight: "SWA204", t: "B38M", r: "N8712L", alt_baro: 9800, gs: 278, track: 138, baro_rate: -900, squawk: "1420", dLat: 0.18, dLon: -0.20 },
+      { hex: "A44C90", flight: "LIFE1", t: "EC35", r: "N911LF", alt_baro: 1850, gs: 128, track: 18, baro_rate: 0, squawk: "1200", dLat: -0.06, dLon: 0.08 },
+      { hex: "A72E03", flight: "FDX812", t: "B763", r: "N142FE", alt_baro: 36000, gs: 492, track: 285, baro_rate: 0, squawk: "6104", dLat: -0.26, dLon: 0.30 },
+      { hex: "A33C18", flight: "N428SP", t: "C172", r: "N428SP", alt_baro: 4200, gs: 112, track: 320, baro_rate: 250, squawk: "1200", dLat: -0.10, dLon: 0.19 },
+      { hex: "A91F20", flight: "SKW5410", t: "E75L", r: "N192SY", alt_baro: 17600, gs: 365, track: 196, baro_rate: -1100, squawk: "2215", dLat: 0.31, dLon: -0.09 },
+      { hex: "A62B71", flight: "AAL2215", t: "A320", r: "N678AW", alt_baro: 22400, gs: 410, track: 108, baro_rate: 800, squawk: "3512", dLat: 0.06, dLon: -0.34 },
+      { hex: "A77D19", flight: "UPS2914", t: "B752", r: "N412UP", alt_baro: 31000, gs: 468, track: 350, baro_rate: 0, squawk: "5210", dLat: -0.32, dLon: -0.05 },
+      { hex: "A24E55", flight: "N804PA", t: "SR22", r: "N804PA", alt_baro: 6500, gs: 158, track: 78, baro_rate: 0, squawk: "1200", dLat: 0.11, dLon: 0.14 },
     ];
     this._demoPlanes = samples.map((s) => ({ ...s, lat: lat + s.dLat, lon: lon + s.dLon }));
   }
@@ -866,18 +910,20 @@ class FlightWeatherRadarCard extends HTMLElement {
 
     const { lat: hLat, lon: hLon } = this._getHomeCoords();
     if (this._demoMode && this._demoPlanes) {
+      const simScale = Math.max(6, this._radiusMiles / 4);
       for (const p of this._demoPlanes) {
         const mph = p.gs * 1.15078;
-        const distMi = (mph / 3600) * dt * 20;
+        const distMi = (mph / 3600) * dt * simScale;
         const rad = p.track * DEG2RAD;
         p.lat += (distMi * Math.cos(rad)) / 69.0;
         p.lon += (distMi * Math.sin(rad)) / (69.0 * Math.cos(hLat * DEG2RAD));
-        if (haversineMiles(hLat, hLon, p.lat, p.lon) > this._radiusMiles * 1.05) {
+        if (haversineMiles(hLat, hLon, p.lat, p.lon) > this._radiusMiles * 1.02) {
           p.lat = hLat - (p.lat - hLat) * 0.85;
           p.lon = hLon - (p.lon - hLon) * 0.85;
+          this._trails.delete(p.hex);
         }
       }
-      this._ingestAircraft(this._demoPlanes, "DEMO");
+      this._ingestAircraft(this._demoPlanes, "SIM DEMO");
     } else if (this._aircraft.length > 0) {
       for (const p of this._aircraft) {
         if (!p.gs || p.gs < 20) continue;
@@ -913,7 +959,8 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._renderDetailBox(sel);
 
     if (inRange.length === 0) {
-      listEl.innerHTML = `<div class="empty">No aircraft within ${Math.round(this._radiusMiles * conv)} ${unit}</div>`;
+      const msg = this._feedError || `No aircraft within ${Math.round(this._radiusMiles * conv)} ${unit}`;
+      listEl.innerHTML = `<div class="empty">${msg}</div>`;
       return;
     }
 
@@ -1006,13 +1053,45 @@ class FlightWeatherRadarCard extends HTMLElement {
     }
   }
 
-  _getTileImage(cache, key, url) {
+  _getTileImage(cache, key, url, filterClutter = false) {
     let entry = cache.get(key);
     if (!entry) {
       const img = new Image();
       img.crossOrigin = "anonymous";
       entry = { img, loaded: false, error: false };
-      img.onload = () => { entry.loaded = true; };
+      img.onload = () => {
+        if (filterClutter) {
+          try {
+            const c = document.createElement("canvas");
+            c.width = img.naturalWidth || 256;
+            c.height = img.naturalHeight || 256;
+            const cx2 = c.getContext("2d", { willReadFrequently: true });
+            cx2.drawImage(img, 0, 0);
+            const id = cx2.getImageData(0, 0, c.width, c.height);
+            const d = id.data;
+            for (let i = 0; i < d.length; i += 4) {
+              const a = d[i + 3];
+              if (a === 0) continue;
+              const r = d[i], g = d[i + 1], b = d[i + 2];
+              const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+              const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+              const chroma = max - min;
+              // Strip low-dBZ (<18 dBZ) clear-air static, ground clutter & olive/gray speckles
+              const isGrayOrOlive = chroma < 52;
+              const isMuddyClutter = r > 55 && g > 55 && b < 115 && (g - r) < 46 && r < 185;
+              const isFaintHaze = b > r && chroma < 85 && max < 165;
+              if (isGrayOrOlive || isMuddyClutter || isFaintHaze) {
+                d[i + 3] = 0;
+              }
+            }
+            cx2.putImageData(id, 0, 0);
+            entry.img = c;
+          } catch {
+            // Fall back to unfiltered image if canvas read is restricted
+          }
+        }
+        entry.loaded = true;
+      };
       img.onerror = () => { entry.error = true; };
       img.src = url;
       cache.set(key, entry);
@@ -1020,7 +1099,7 @@ class FlightWeatherRadarCard extends HTMLElement {
     return entry;
   }
 
-  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha) {
+  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha, filterClutter = false) {
     const { lat, lon } = this._getHomeCoords();
     const milesPerPixel = this._radiusMiles / outerR;
     const metersPerPixel = milesPerPixel * 1609.344;
@@ -1048,7 +1127,7 @@ class FlightWeatherRadarCard extends HTMLElement {
         if (ty < 0 || ty >= maxIdx) continue;
         const wx = ((tx % maxIdx) + maxIdx) % maxIdx;
         const url = urlBuilder(z, wx, ty);
-        const entry = this._getTileImage(cache, url, url);
+        const entry = this._getTileImage(cache, url, url, filterClutter);
         if (entry.loaded) {
           const dx = cx + (tx - centerTile.x) * tilePxOnCanvas;
           const dy = cy + (ty - centerTile.y) * tilePxOnCanvas;
@@ -1093,12 +1172,30 @@ class FlightWeatherRadarCard extends HTMLElement {
     ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
 
     if (this._mapStyle !== "off") {
-      const isStreets = this._mapStyle === "streets";
-      const urlFn = isStreets
-        ? (z, x, y) => `https://a.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`
-        : (z, x, y) => `https://a.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
-      const filter = isStreets ? "brightness(0.76) contrast(1.08)" : t.tileFilter;
-      this._drawTileLayer(ctx, cx, cy, outerR, urlFn, this._tileCache, filter, 0.96);
+      if (this._mapStyle === "streets") {
+        this._drawTileLayer(
+          ctx, cx, cy, outerR,
+          (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`,
+          this._tileCache, "brightness(0.76) contrast(1.08)", 0.94
+        );
+      } else {
+        // Watermark-free Esri ArcGIS 3-layer tactical dark basemap (note Esri /{z}/{y}/{x} order)
+        this._drawTileLayer(
+          ctx, cx, cy, outerR,
+          (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
+          this._tileCache, t.tileFilter, 0.96
+        );
+        this._drawTileLayer(
+          ctx, cx, cy, outerR,
+          (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
+          this._tileCache, t.roadFilter, 0.72
+        );
+        this._drawTileLayer(
+          ctx, cx, cy, outerR,
+          (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
+          this._tileCache, t.labelFilter, 0.88
+        );
+      }
     }
 
     if (this._showWeather) {
@@ -1107,7 +1204,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       this._drawTileLayer(
         ctx, cx, cy, outerR,
         (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${bust}`,
-        this._radarCache, null, 0.64
+        this._radarCache, null, 0.70, true
       );
     }
 
@@ -1261,8 +1358,8 @@ class FlightWeatherRadarCard extends HTMLElement {
           else ctx.lineTo(p.x, p.y);
         });
         ctx.strokeStyle = col;
-        ctx.globalAlpha = isSelected ? 0.72 : 0.3 + bloom * 0.25;
-        ctx.lineWidth = isSelected ? 2 : 1.2;
+        ctx.globalAlpha = isSelected ? 0.78 : 0.35 + bloom * 0.25;
+        ctx.lineWidth = isSelected ? 2.1 : 1.3;
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
@@ -1270,10 +1367,10 @@ class FlightWeatherRadarCard extends HTMLElement {
       // Velocity leader vector
       if (ac.gs && ac.gs > 40) {
         const hdgRad = (ac.track || 0) * DEG2RAD;
-        const vecLen = Math.min(22, Math.max(8, (ac.gs / 500) * 18));
+        const vecLen = Math.min(24, Math.max(9, (ac.gs / 500) * 20));
         ctx.strokeStyle = col;
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 1.1;
+        ctx.globalAlpha = 0.62;
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
         ctx.lineTo(pt.x + Math.sin(hdgRad) * vecLen, pt.y - Math.cos(hdgRad) * vecLen);
@@ -1283,18 +1380,18 @@ class FlightWeatherRadarCard extends HTMLElement {
 
       if (bloom > 0.15) {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 7 + (1 - bloom) * 11, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, 8 + (1 - bloom) * 12, 0, Math.PI * 2);
         ctx.strokeStyle = col;
-        ctx.globalAlpha = bloom * 0.6;
-        ctx.lineWidth = 1.3;
+        ctx.globalAlpha = bloom * 0.65;
+        ctx.lineWidth = 1.4;
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
 
       if (isSelected) {
-        const s = 13.5, b = 4.5;
+        const s = 15, b = 5;
         ctx.strokeStyle = t.accent;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.moveTo(pt.x - s, pt.y - s + b); ctx.lineTo(pt.x - s, pt.y - s); ctx.lineTo(pt.x - s + b, pt.y - s);
         ctx.moveTo(pt.x + s - b, pt.y - s); ctx.lineTo(pt.x + s, pt.y - s); ctx.lineTo(pt.x + s, pt.y - s + b);
@@ -1306,10 +1403,9 @@ class FlightWeatherRadarCard extends HTMLElement {
       ctx.save();
       ctx.translate(pt.x, pt.y);
       ctx.rotate((ac.track || 0) * DEG2RAD);
-      if (bloom > 0.2 || isSelected) {
-        ctx.shadowColor = col;
-        ctx.shadowBlur = isSelected ? 10 : 8 * bloom;
-      }
+      ctx.scale(1.18, 1.18);
+      ctx.shadowColor = col;
+      ctx.shadowBlur = isSelected ? 11 : 4 + 7 * bloom;
       drawAircraftIcon(ctx, ac.cat, col);
       ctx.restore();
 
@@ -1317,22 +1413,25 @@ class FlightWeatherRadarCard extends HTMLElement {
         const altK = ac.alt != null ? `${Math.round(ac.alt / 100)}` : "--";
         const label = `${ac.callsign} FL${altK.padStart(3, "0")}`;
         ctx.font = isSelected
-          ? "700 10px ui-monospace, SFMono-Regular, Menlo, monospace"
-          : "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ? "700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace"
+          : "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         const tw = ctx.measureText(label).width;
-        const lx = pt.x + 12, ly = pt.y - 8;
-        ctx.strokeStyle = "rgba(148,163,184,0.38)";
-        ctx.lineWidth = 0.8;
+        const lx = pt.x + 13, ly = pt.y - 9;
+        ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.45)";
+        ctx.lineWidth = 0.9;
         ctx.beginPath();
-        ctx.moveTo(pt.x + 5, pt.y - 4);
+        ctx.moveTo(pt.x + 6, pt.y - 4);
         ctx.lineTo(lx, ly);
         ctx.stroke();
-        ctx.fillStyle = "rgba(4, 8, 16, 0.82)";
-        ctx.fillRect(lx, ly - 6.5, tw + 6, 13);
+        ctx.fillStyle = "rgba(4, 8, 16, 0.88)";
+        ctx.fillRect(lx, ly - 7, tw + 7, 14);
+        ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.28)";
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(lx, ly - 7, tw + 7, 14);
         ctx.fillStyle = isSelected ? "#ffffff" : col;
-        ctx.fillText(label, lx + 3, ly);
+        ctx.fillText(label, lx + 3.5, ly);
       }
     }
 
