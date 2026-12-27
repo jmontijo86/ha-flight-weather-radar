@@ -13,7 +13,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.9.0";
+const CARD_VERSION = "1.10.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -49,9 +49,9 @@ const THEMES = {
     text: "#e6eef8",
     muted: "#849bb8",
     accent: "#38bdf8",
-    tileFilter: "sepia(0.32) hue-rotate(176deg) saturate(1.9) brightness(0.76) contrast(1.28)",
+    tileFilter: "sepia(0.30) hue-rotate(176deg) saturate(1.85) brightness(0.78) contrast(1.14)",
     roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.06) contrast(1.12)",
-    labelFilter: "brightness(1.25) contrast(1.16)",
+    labelFilter: null,
   },
   atc: {
     name: "ATC Green",
@@ -69,9 +69,9 @@ const THEMES = {
     text: "#dcfce7",
     muted: "#6ea881",
     accent: "#4ade80",
-    tileFilter: "brightness(0.75) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.2)",
+    tileFilter: "brightness(0.76) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.12)",
     roadFilter: "sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.95)",
-    labelFilter: "brightness(1.25) contrast(1.16)",
+    labelFilter: null,
   },
   amber: {
     name: "Amber",
@@ -89,9 +89,9 @@ const THEMES = {
     text: "#fef3c7",
     muted: "#b5955a",
     accent: "#fbbf24",
-    tileFilter: "brightness(0.8) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.2)",
+    tileFilter: "brightness(0.80) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.12)",
     roadFilter: "sepia(1) hue-rotate(8deg) saturate(2.8) brightness(1.05)",
-    labelFilter: "brightness(1.25) contrast(1.16)",
+    labelFilter: null,
   },
 };
 
@@ -323,6 +323,105 @@ function drawAirportMarker(ctx, x, y, apt, themeName) {
   ctx.restore();
 }
 
+const DEFAULT_US_PLACES = [
+  { name: "Atlanta", lat: 33.749, lon: -84.388, tier: 1 },
+  { name: "Austin", lat: 30.2672, lon: -97.7431, tier: 1 },
+  { name: "Baltimore", lat: 39.2904, lon: -76.6122, tier: 1 },
+  { name: "Boston", lat: 42.3601, lon: -71.0589, tier: 1 },
+  { name: "Charlotte", lat: 35.2271, lon: -80.8431, tier: 1 },
+  { name: "Chicago", lat: 41.8781, lon: -87.6298, tier: 1 },
+  { name: "Dallas", lat: 32.7767, lon: -96.797, tier: 1 },
+  { name: "Denver", lat: 39.7392, lon: -104.9903, tier: 1 },
+  { name: "Detroit", lat: 42.3314, lon: -83.0458, tier: 1 },
+  { name: "Houston", lat: 29.7604, lon: -95.3698, tier: 1 },
+  { name: "Indianapolis", lat: 39.7684, lon: -86.1581, tier: 1 },
+  { name: "Kansas City", lat: 39.0997, lon: -94.5786, tier: 1 },
+  { name: "Las Vegas", lat: 36.1699, lon: -115.1398, tier: 1 },
+  { name: "Los Angeles", lat: 34.0522, lon: -118.2437, tier: 1 },
+  { name: "Madison", lat: 43.0731, lon: -89.4012, tier: 1 },
+  { name: "Miami", lat: 25.7617, lon: -80.1918, tier: 1 },
+  { name: "Milwaukee", lat: 43.0389, lon: -87.9065, tier: 1 },
+  { name: "Minneapolis", lat: 44.9778, lon: -93.265, tier: 1 },
+  { name: "Nashville", lat: 36.1627, lon: -86.7816, tier: 1 },
+  { name: "New York", lat: 40.7128, lon: -74.006, tier: 1 },
+  { name: "Orlando", lat: 28.5383, lon: -81.3792, tier: 1 },
+  { name: "Philadelphia", lat: 39.9526, lon: -75.1652, tier: 1 },
+  { name: "Phoenix", lat: 33.4484, lon: -112.074, tier: 1 },
+  { name: "Portland", lat: 45.5152, lon: -122.6784, tier: 1 },
+  { name: "Salt Lake City", lat: 40.7608, lon: -111.891, tier: 1 },
+  { name: "San Diego", lat: 32.7157, lon: -117.1611, tier: 1 },
+  { name: "San Francisco", lat: 37.7749, lon: -122.4194, tier: 1 },
+  { name: "Seattle", lat: 47.6062, lon: -122.3321, tier: 1 },
+  { name: "St. Louis", lat: 38.627, lon: -90.1994, tier: 1 },
+  { name: "Tampa", lat: 27.9506, lon: -82.4572, tier: 1 },
+  { name: "Washington", lat: 38.9072, lon: -77.0369, tier: 1 },
+];
+
+function drawPlaceLabel(ctx, x, y, place, themeName, placedBoxes) {
+  const tier = Number(place.tier) || 2;
+  const rawName = String(place.name || "").trim();
+  if (!rawName) return false;
+  const text = tier === 1 ? rawName.toUpperCase() : rawName;
+  const font =
+    tier === 1
+      ? "800 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+      : tier === 2
+      ? "700 13.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+      : "700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  const h = tier === 1 ? 18 : tier === 2 ? 16 : 14;
+
+  ctx.save();
+  ctx.font = font;
+  const tw = ctx.measureText(text).width;
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const pad = 4;
+  const box = {
+    x0: rx - tw / 2 - pad,
+    y0: ry - h - 4,
+    x1: rx + tw / 2 + pad,
+    y1: ry + 4,
+  };
+
+  if (placedBoxes) {
+    for (const b of placedBoxes) {
+      if (box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0) {
+        ctx.restore();
+        return false;
+      }
+    }
+    placedBoxes.push(box);
+  }
+
+  const fillCol =
+    themeName === "atc"
+      ? (tier === 1 ? "#dcfce7" : tier === 2 ? "#bbf7d0" : "#86efac")
+      : themeName === "amber"
+      ? (tier === 1 ? "#fef3c7" : tier === 2 ? "#fde68a" : "#fcd34d")
+      : tier === 1
+      ? "#f8fafc"
+      : tier === 2
+      ? "#e2e8f0"
+      : "#cbd5e1";
+
+  ctx.fillStyle = tier === 1 ? fillCol : "rgba(203, 213, 225, 0.85)";
+  ctx.beginPath();
+  ctx.arc(rx, ry, tier === 1 ? 3 : 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.lineJoin = "round";
+  ctx.miterLimit = 2;
+  ctx.lineWidth = tier === 1 ? 4.5 : 3.8;
+  ctx.strokeStyle = "rgba(4, 8, 16, 0.94)";
+  ctx.strokeText(text, rx, ry - 4);
+  ctx.fillStyle = fillCol;
+  ctx.fillText(text, rx, ry - 4);
+  ctx.restore();
+  return true;
+}
+
 function latLonToTileFloat(lat, lon, z) {
   const n = 2 ** z;
   const x = ((lon + 180) / 360) * n;
@@ -351,6 +450,8 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._showAirports = true;
     this._showLabels = true;
     this._airports = DEFAULT_US_AIRPORTS;
+    this._places = DEFAULT_US_PLACES;
+    this._dpr = 1;
     this._sweepAngle = -Math.PI / 2;
     this._lastFrameTs = 0;
     this._lastPollTs = 0;
@@ -366,7 +467,7 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._demoPlanes = null;
     this._theme = "modern";
     this._radiusMiles = 35; // 35-mile radius (70-mile diameter) default
-    this._mapStyle = "dark"; // "dark" (Esri 3-layer dark), "streets" (Esri Street Map), or "off"
+    this._mapStyle = "dark"; // "dark" (Esri dark base + roads + vector city labels), "streets", or "off"
     this._displayShape = "rect"; // "rect" (full-bleed XZE ATM0700D4 800x480) or "scope"
     this._showSidebar = false;
     this._showHeader = true;
@@ -423,6 +524,9 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._airports = Array.isArray(this._config.airports) && this._config.airports.length > 0
       ? this._config.airports
       : DEFAULT_US_AIRPORTS;
+    this._places = Array.isArray(this._config.places) && this._config.places.length > 0
+      ? this._config.places
+      : DEFAULT_US_PLACES;
     this._showWeather = this._config.show_weather_radar !== false;
     this._showBasemap = this._config.show_basemap !== false;
     this._mapStyle = !this._showBasemap
@@ -900,11 +1004,12 @@ class FlightWeatherRadarCard extends HTMLElement {
   _resizeCanvas() {
     if (!this._canvas || !this._scopeWrap) return;
     const rect = this._scopeWrap.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this._w = Math.max(1, Math.floor(rect.width));
-    this._h = Math.max(1, Math.floor(rect.height));
-    this._canvas.width = Math.floor(this._w * dpr);
-    this._canvas.height = Math.floor(this._h * dpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    this._dpr = dpr;
+    this._w = Math.max(1, Math.round(rect.width));
+    this._h = Math.max(1, Math.round(rect.height));
+    this._canvas.width = Math.round(this._w * dpr);
+    this._canvas.height = Math.round(this._h * dpr);
     this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -1496,19 +1601,18 @@ class FlightWeatherRadarCard extends HTMLElement {
     return entry;
   }
 
-  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha, filterClutter = false, zoomBias = 0) {
+  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha, filterClutter = false, maxZoom = 11, extraZoom = 0) {
     const { lat, lon } = this._getHomeCoords();
     const milesPerPixel = this._radiusMiles / outerR;
     const metersPerPixel = milesPerPixel * 1609.344;
     const idealZoom = Math.log2(
       (156543.03392 * Math.cos(lat * DEG2RAD)) / Math.max(1, metersPerPixel)
     );
-    // Base/roads use Math.ceil (zero upscaling); label layers pass zoomBias=-1 for large readable city names
+    const physZoom = idealZoom + Math.log2(Math.max(1, this._dpr || 1));
+    // Choose native physical-pixel zoom so Esri tiles are never upscaled/fuzzy on Retina or 7" displays
     const z = filterClutter
       ? Math.max(4, Math.min(10, Math.round(idealZoom)))
-      : zoomBias < 0
-      ? Math.max(4, Math.min(9, Math.floor(idealZoom) + zoomBias + 1))
-      : Math.max(4, Math.min(12, Math.ceil(idealZoom) + zoomBias));
+      : Math.max(4, Math.min(maxZoom, Math.ceil(physZoom + extraZoom)));
     const tileMetersPerPx = (156543.03392 * Math.cos(lat * DEG2RAD)) / 2 ** z;
     const tilePxOnCanvas = 256 * (tileMetersPerPx / metersPerPixel);
     const centerTile = latLonToTileFloat(lat, lon, z);
@@ -1590,26 +1694,29 @@ class FlightWeatherRadarCard extends HTMLElement {
         this._drawTileLayer(
           ctx, cx, cy, outerR,
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, "brightness(0.76) contrast(1.08)", 0.94
+          this._tileCache, "brightness(0.76) contrast(1.08)", 0.94, false, 11, 0
         );
       } else {
-        // Watermark-free Esri ArcGIS 3-layer tactical dark basemap (note Esri /{z}/{y}/{x} order)
+        // Watermark-free Esri ArcGIS HiDPI dark basemap (extraZoom 0.35 keeps built-in county borders hairline-thin)
         this._drawTileLayer(
           ctx, cx, cy, outerR,
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, t.tileFilter, 0.96
+          this._tileCache, t.tileFilter, 0.96, false, 11, 0.35
         );
+        // Crisp highways & route shields (capped at z=10 to keep side streets uncluttered)
         this._drawTileLayer(
           ctx, cx, cy, outerR,
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, t.roadFilter, 0.74
+          this._tileCache, t.roadFilter, 0.74, false, 10, 0
         );
-        // Larger city & place labels (1 zoom tier lower than roads so town names read boldly on 7" screens)
-        this._drawTileLayer(
-          ctx, cx, cy, outerR,
-          (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, t.labelFilter, 0.96, false, -1
-        );
+        // Only load borderless Esri dark-gray reference labels when custom vector places aren't configured
+        if (!Array.isArray(this._config.places) || this._config.places.length === 0) {
+          this._drawTileLayer(
+            ctx, cx, cy, outerR,
+            (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`,
+            this._tileCache, null, 0.85, false, 10, 0
+          );
+        }
       }
     }
 
@@ -1814,6 +1921,40 @@ class FlightWeatherRadarCard extends HTMLElement {
     ctx.closePath();
     ctx.fill();
 
+    // Crisp HiDPI native vector city/town labels (drawn beneath airports & aircraft; zero raster blur)
+    if (this._mapStyle !== "off" && Array.isArray(this._places)) {
+      const placedBoxes = [
+        { x0: 0, y0: 0, x1: 240, y1: 72 }, // top-left traffic HUD
+        { x0: this._w - 245, y0: 0, x1: this._w, y1: 160 }, // top-right clock/weather HUD
+        { x0: 0, y0: this._h - 46, x1: this._w, y1: this._h }, // bottom legends
+        { x0: cx - 36, y0: cy - 20, x1: cx + 36, y1: cy + 20 }, // home crosshair
+      ];
+      if (this._showAirports && Array.isArray(this._airports)) {
+        for (const apt of this._airports) {
+          if (!Number.isFinite(Number(apt.lat)) || !Number.isFinite(Number(apt.lon))) continue;
+          const aptPt = this._latLonToPixel(Number(apt.lat), Number(apt.lon), cx, cy, pxPerMile);
+          if (aptPt.x < 10 || aptPt.x > this._w - 10 || aptPt.y < 10 || aptPt.y > this._h - 10) continue;
+          const bw = apt.major ? 78 : 34;
+          const bh = apt.major ? 50 : 34;
+          placedBoxes.push({ x0: aptPt.x - bw, y0: aptPt.y - 16, x1: aptPt.x + bw, y1: aptPt.y + bh });
+        }
+      }
+      const maxTier = this._radiusMiles > 60 ? 2 : 3;
+      for (let tier = 1; tier <= maxTier; tier++) {
+        for (const pl of this._places) {
+          if ((Number(pl.tier) || 2) !== tier) continue;
+          if (!Number.isFinite(Number(pl.lat)) || !Number.isFinite(Number(pl.lon))) continue;
+          const pt = this._latLonToPixel(Number(pl.lat), Number(pl.lon), cx, cy, pxPerMile);
+          if (isScope) {
+            if (Math.hypot(pt.x - cx, pt.y - cy) > outerR - 20) continue;
+          } else {
+            if (pt.x < 32 || pt.x > this._w - 32 || pt.y < 28 || pt.y > this._h - 44) continue;
+          }
+          drawPlaceLabel(ctx, pt.x, pt.y, pl, this._theme, placedBoxes);
+        }
+      }
+    }
+
     // FAA sectional-style airport markers (drawn beneath live aircraft)
     if (this._showAirports && Array.isArray(this._airports)) {
       for (const apt of this._airports) {
@@ -1824,7 +1965,7 @@ class FlightWeatherRadarCard extends HTMLElement {
         } else {
           if (pt.x < 18 || pt.x > this._w - 18 || pt.y < 18 || pt.y > this._h - 22) continue;
         }
-        drawAirportMarker(ctx, pt.x, pt.y, apt, this._theme);
+        drawAirportMarker(ctx, Math.round(pt.x), Math.round(pt.y), apt, this._theme);
       }
     }
 
@@ -1931,8 +2072,8 @@ class FlightWeatherRadarCard extends HTMLElement {
         const boxH = isSelected ? 34 : 31;
         const gap = 16;
         const flipLeft = pt.x + gap + boxW + 6 > this._w;
-        const lx = flipLeft ? Math.max(4, pt.x - gap - boxW) : Math.min(this._w - boxW - 4, pt.x + gap);
-        const ly = Math.max(6, Math.min(this._h - boxH - 6, pt.y - boxH / 2 - 4));
+        const lx = Math.round(flipLeft ? Math.max(4, pt.x - gap - boxW) : Math.min(this._w - boxW - 4, pt.x + gap));
+        const ly = Math.round(Math.max(6, Math.min(this._h - boxH - 6, pt.y - boxH / 2 - 4)));
 
         // Leader line from aircraft to ATC data block
         ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.58)";
@@ -1947,7 +2088,7 @@ class FlightWeatherRadarCard extends HTMLElement {
         ctx.fillRect(lx, ly, boxW, boxH);
         ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.40)";
         ctx.lineWidth = isSelected ? 1.4 : 1;
-        ctx.strokeRect(lx, ly, boxW, boxH);
+        ctx.strokeRect(lx + 0.5, ly + 0.5, boxW - 1, boxH - 1);
 
         // Line 1: Bold callsign + climb/descent indicator
         ctx.font = f1;
