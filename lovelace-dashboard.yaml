@@ -1,0 +1,36 @@
+# =============================================================================
+# Option A: Full-Screen 7" Kiosk Dashboard View (Recommended for Pi 3 / Tablets)
+# Add a new dashboard or view in Home Assistant, switch to Raw YAML editor,
+# and paste this view. `panel: true` fills the entire screen edge-to-edge.
+# =============================================================================
+views:
+  - title: Airspace Radar
+    path: airspace-radar
+    icon: mdi:radar
+    panel: true
+    cards:
+      - type: custom:flight-weather-radar-card
+        title: Home Airspace & Weather
+        entity: sensor.nearby_flights
+        weather_entity: weather.forecast_home
+        radius_miles: 35          # 35 mi radius = 70 mi diameter (5/15/25/35 mi rings)
+        units: mi                 # "mi" (statute miles) or "nm" (nautical miles)
+        theme: modern             # "modern", "atc" (green phosphor), or "amber"
+        map_style: dark           # "dark" (CartoDB Dark Matter), "streets" (Voyager), or "off"
+        show_weather_radar: true  # Live looping NOAA/IEM NEXRAD weather radar
+        show_basemap: true        # Crisp cartographic street/lake map underlay
+        show_sweep: true
+        poll_interval: 15
+        height: 480               # Match 7" display height (480 or 600), or omit to auto-fill
+
+# =============================================================================
+# Option B: Single Card Snippet (for any existing Home Assistant dashboard)
+# =============================================================================
+# type: custom:flight-weather-radar-card
+# title: Home Airspace & Weather
+# entity: sensor.nearby_flights
+# weather_entity: weather.forecast_home
+# radius_miles: 35
+# map_style: dark
+# theme: modern
+# show_weather_radar: true

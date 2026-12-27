@@ -1,0 +1,1358 @@
+/**
+ * Home Assistant Custom Lovelace Card: Flight Tracker & Weather Radar
+ *
+ * Drop this file into `/config/www/flight-weather-radar-card.js`
+ * Register resource: `/local/flight-weather-radar-card.js` (JavaScript Module)
+ *
+ * Features:
+ * - Auto-centers on Home Assistant's configured home coordinates (hass.config.latitude / longitude)
+ * - 120-mile default radius (240-mile diameter) with 4 concentric range rings (30 / 60 / 90 / 120 mi)
+ * - Tactical radar graphic: graduated 5°/15°/30° azimuth bezel, smooth conic phosphor sweep with
+ *   aircraft blip bloom, expanding home ping + crosshair, velocity vectors, corner-bracket target lock,
+ *   and category-aware silhouettes (jet / heavy / prop / helicopter)
+ * - Live animated NOAA/IEM NEXRAD weather radar tiles + CartoDB Dark Matter basemap
+ * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> Demo)
+ */
+
+const CARD_VERSION = "1.1.0";
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+const EARTH_RADIUS_MI = 3958.7613;
+const MI_TO_NM = 0.868976;
+
+const IEM_NEXRAD_LAYERS = [
+  { id: "nexrad-n0q-900913-m45m", label: "-45m" },
+  { id: "nexrad-n0q-900913-m40m", label: "-40m" },
+  { id: "nexrad-n0q-900913-m35m", label: "-35m" },
+  { id: "nexrad-n0q-900913-m30m", label: "-30m" },
+  { id: "nexrad-n0q-900913-m25m", label: "-25m" },
+  { id: "nexrad-n0q-900913-m20m", label: "-20m" },
+  { id: "nexrad-n0q-900913-m15m", label: "-15m" },
+  { id: "nexrad-n0q-900913-m10m", label: "-10m" },
+  { id: "nexrad-n0q-900913-m05m", label: "-5m" },
+  { id: "nexrad-n0q-900913", label: "LIVE" },
+];
+
+const THEMES = {
+  modern: {
+    name: "Modern",
+    bg: "#040810",
+    scopeBg: "#06101e",
+    panel: "#0a1220",
+    border: "rgba(56, 189, 248, 0.25)",
+    ring: "rgba(56, 189, 248, 0.28)",
+    ringOuter: "rgba(56, 189, 248, 0.82)",
+    crosshair: "rgba(56, 189, 248, 0.14)",
+    tick: "rgba(125, 211, 252, 0.48)",
+    sweepRgb: "56, 189, 248",
+    home: "#38bdf8",
+    text: "#e6eef8",
+    muted: "#849bb8",
+    accent: "#38bdf8",
+    tileFilter: "brightness(1.12) contrast(1.15) saturate(0.95)",
+  },
+  atc: {
+    name: "ATC Green",
+    bg: "#020a05",
+    scopeBg: "#04140a",
+    panel: "#06150b",
+    border: "rgba(34, 197, 94, 0.28)",
+    ring: "rgba(34, 197, 94, 0.32)",
+    ringOuter: "rgba(74, 222, 128, 0.85)",
+    crosshair: "rgba(34, 197, 94, 0.16)",
+    tick: "rgba(134, 239, 172, 0.50)",
+    sweepRgb: "74, 222, 128",
+    home: "#4ade80",
+    text: "#dcfce7",
+    muted: "#6ea881",
+    accent: "#4ade80",
+    tileFilter: "brightness(0.85) sepia(1) hue-rotate(85deg) saturate(1.3)",
+  },
+  amber: {
+    name: "Amber",
+    bg: "#0c0702",
+    scopeBg: "#150e04",
+    panel: "#181005",
+    border: "rgba(245, 158, 11, 0.28)",
+    ring: "rgba(245, 158, 11, 0.32)",
+    ringOuter: "rgba(251, 191, 36, 0.85)",
+    crosshair: "rgba(245, 158, 11, 0.16)",
+    tick: "rgba(253, 224, 71, 0.48)",
+    sweepRgb: "251, 191, 36",
+    home: "#fbbf24",
+    text: "#fef3c7",
+    muted: "#b5955a",
+    accent: "#fbbf24",
+    tileFilter: "brightness(0.9) sepia(1) hue-rotate(5deg) saturate(1.4)",
+  },
+};
+
+function haversineMiles(lat1, lon1, lat2, lon2) {
+  const dLat = (lat2 - lat1) * DEG2RAD;
+  const dLon = (lon2 - lon1) * DEG2RAD;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * DEG2RAD) * Math.cos(lat2 * DEG2RAD) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_MI * Math.asin(Math.sqrt(a));
+}
+
+function bearingDeg(lat1, lon1, lat2, lon2) {
+  const y = Math.sin((lon2 - lon1) * DEG2RAD) * Math.cos(lat2 * DEG2RAD);
+  const x =
+    Math.cos(lat1 * DEG2RAD) * Math.sin(lat2 * DEG2RAD) -
+    Math.sin(lat1 * DEG2RAD) * Math.cos(lat2 * DEG2RAD) * Math.cos((lon2 - lon1) * DEG2RAD);
+  return (Math.atan2(y, x) * RAD2DEG + 360) % 360;
+}
+
+function compassLabel(deg) {
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  return dirs[Math.round(((deg % 360) / 45)) % 8];
+}
+
+function altitudeColor(altFt, themeKey) {
+  if (themeKey === "atc") {
+    if (altFt == null || altFt < 5000) return "#fde047";
+    if (altFt < 15000) return "#86efac";
+    return "#4ade80";
+  }
+  if (themeKey === "amber") {
+    if (altFt == null || altFt < 5000) return "#fb7185";
+    if (altFt < 15000) return "#fde047";
+    return "#fbbf24";
+  }
+  if (altFt == null || altFt <= 0) return "#94a3b8";
+  if (altFt < 5000) return "#f97316";
+  if (altFt < 12000) return "#facc15";
+  if (altFt < 25000) return "#4ade80";
+  if (altFt < 35000) return "#38bdf8";
+  return "#c084fc";
+}
+
+function inferCategory(typeCode, category, gs) {
+  const cat = String(category || "").toUpperCase();
+  const t = String(typeCode || "").toUpperCase();
+  if (cat === "A7" || /^(EC|H1|H2|H4|H6|B06|B407|B412|B429|S76|S92|AW1|R22|R44|R66|AS35|AS50|UH|MH|CH47)/.test(t)) {
+    return "heli";
+  }
+  if (cat === "A5" || /^(B74|B76|B77|B78|A33|A34|A35|A38|MD11|DC10|C17|C5|KC)/.test(t)) {
+    return "heavy";
+  }
+  if (cat === "A1" || /^(C15|C17|C18|C20|PA2|PA3|PA4|SR2|BE3|BE5|DA4|M20|PC12)/.test(t) || (gs && gs > 40 && gs < 165)) {
+    return "prop";
+  }
+  return "jet";
+}
+
+function drawAircraftIcon(ctx, cat, col) {
+  ctx.fillStyle = col;
+  ctx.strokeStyle = col;
+  if (cat === "heli") {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 2.8, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 4); ctx.lineTo(0, 9);
+    ctx.moveTo(-2.5, 8.5); ctx.lineTo(2.5, 8.5);
+    ctx.moveTo(-7, -5); ctx.lineTo(7, 5);
+    ctx.moveTo(7, -5); ctx.lineTo(-7, 5);
+    ctx.stroke();
+  } else if (cat === "prop") {
+    ctx.beginPath();
+    ctx.moveTo(0, -7); ctx.lineTo(1.5, -2); ctx.lineTo(7.5, -1); ctx.lineTo(7.5, 1);
+    ctx.lineTo(1.5, 1); ctx.lineTo(1.2, 5.5); ctx.lineTo(3.5, 6.5); ctx.lineTo(3.5, 7.8);
+    ctx.lineTo(0, 6.8); ctx.lineTo(-3.5, 7.8); ctx.lineTo(-3.5, 6.5); ctx.lineTo(-1.2, 5.5);
+    ctx.lineTo(-1.5, 1); ctx.lineTo(-7.5, 1); ctx.lineTo(-7.5, -1); ctx.lineTo(-1.5, -2);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cat === "heavy") {
+    ctx.beginPath();
+    ctx.moveTo(0, -10); ctx.lineTo(2.2, -3); ctx.lineTo(10, 1.5); ctx.lineTo(10, 3.6);
+    ctx.lineTo(2.2, 1.8); ctx.lineTo(1.7, 7); ctx.lineTo(4.8, 8.8); ctx.lineTo(4.8, 10.2);
+    ctx.lineTo(0, 8.8); ctx.lineTo(-4.8, 10.2); ctx.lineTo(-4.8, 8.8); ctx.lineTo(-1.7, 7);
+    ctx.lineTo(-2.2, 1.8); ctx.lineTo(-10, 3.6); ctx.lineTo(-10, 1.5); ctx.lineTo(-2.2, -3);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(0, -8.5); ctx.lineTo(1.8, -2); ctx.lineTo(8.5, 1.5); ctx.lineTo(8.5, 3.3);
+    ctx.lineTo(1.8, 1.5); ctx.lineTo(1.4, 6); ctx.lineTo(4, 7.5); ctx.lineTo(4, 9);
+    ctx.lineTo(0, 7.5); ctx.lineTo(-4, 9); ctx.lineTo(-4, 7.5); ctx.lineTo(-1.4, 6);
+    ctx.lineTo(-1.8, 1.5); ctx.lineTo(-8.5, 3.3); ctx.lineTo(-8.5, 1.5); ctx.lineTo(-1.8, -2);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function latLonToTileFloat(lat, lon, z) {
+  const n = 2 ** z;
+  const x = ((lon + 180) / 360) * n;
+  const latRad = lat * DEG2RAD;
+  const y =
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  return { x, y };
+}
+
+class FlightWeatherRadarCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._aircraft = [];
+    this._trails = new Map();
+    this._selectedHex = null;
+    this._tileCache = new Map();
+    this._radarCache = new Map();
+    this._radarFrameIdx = IEM_NEXRAD_LAYERS.length - 1;
+    this._radarPlaying = true;
+    this._showWeather = true;
+    this._showBasemap = true;
+    this._showSweep = true;
+    this._showLabels = true;
+    this._sweepAngle = -Math.PI / 2;
+    this._lastFrameTs = 0;
+    this._lastPollTs = 0;
+    this._lastRadarTick = 0;
+    this._lastRadarCacheBust = Math.floor(Date.now() / 300000);
+    this._feedSource = "INIT";
+    this._feedError = null;
+    this._rafId = null;
+    this._pollTimer = null;
+    this._resizeObserver = null;
+    this._rendered = false;
+    this._demoMode = false;
+    this._demoPlanes = null;
+    this._theme = "modern";
+    this._radiusMiles = 35; // 35-mile radius (70-mile diameter) default
+    this._mapStyle = "dark"; // "dark" (CartoDB Dark Matter), "streets" (Voyager), or "off"
+    this._units = "mi";
+  }
+
+  static getStubConfig() {
+    return {
+      title: "Home Airspace & Weather",
+      radius_miles: 35,
+      units: "mi",
+      theme: "modern",
+      map_style: "dark",
+      entity: "sensor.nearby_flights",
+      weather_entity: "weather.forecast_home",
+      show_weather_radar: true,
+      show_basemap: true,
+      show_sweep: true,
+      poll_interval: 15,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      title: "Home Radar",
+      radius_miles: 35,
+      units: "mi",
+      theme: "modern",
+      map_style: "dark",
+      show_weather_radar: true,
+      show_basemap: true,
+      show_sweep: true,
+      show_labels: true,
+      poll_interval: 15,
+      height: null,
+      ...config,
+    };
+    this._radiusMiles = Number(this._config.radius_miles) || 35;
+    this._units = this._config.units === "nm" ? "nm" : "mi";
+    this._theme = THEMES[this._config.theme] ? this._config.theme : "modern";
+    this._showWeather = this._config.show_weather_radar !== false;
+    this._showBasemap = this._config.show_basemap !== false;
+    this._mapStyle = !this._showBasemap
+      ? "off"
+      : ["dark", "streets", "off"].includes(this._config.map_style)
+      ? this._config.map_style
+      : "dark";
+    this._showSweep = this._config.show_sweep !== false;
+    this._showLabels = this._config.show_labels !== false;
+    this._demoMode = Boolean(this._config.demo_mode);
+
+    if (this._rendered) {
+      this._applyTheme();
+      this._updateControlsUI();
+      this._fetchFlights();
+    }
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._rendered) {
+      this._renderShell();
+    }
+    this._syncFromHass();
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  connectedCallback() {
+    if (!this._rendered) {
+      this._renderShell();
+    }
+    this._startLoops();
+  }
+
+  disconnectedCallback() {
+    if (this._rafId) cancelAnimationFrame(this._rafId);
+    if (this._pollTimer) clearInterval(this._pollTimer);
+    if (this._wxTimer) clearInterval(this._wxTimer);
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    this._rafId = null;
+    this._pollTimer = null;
+    this._wxTimer = null;
+  }
+
+  _getHomeCoords() {
+    const lat = this._config.latitude ?? this._hass?.config?.latitude ?? 43.0389;
+    const lon = this._config.longitude ?? this._hass?.config?.longitude ?? -87.9065;
+    return { lat: Number(lat), lon: Number(lon) };
+  }
+
+  _getTheme() {
+    return THEMES[this._theme] || THEMES.modern;
+  }
+
+  _renderShell() {
+    this._rendered = true;
+    const heightCss = this._config.height
+      ? `${this._config.height}px`
+      : "min(78vh, 540px)";
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host {
+          display: block;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+          --r-bg: #040810;
+          --r-panel: #0a1220;
+          --r-border: rgba(56, 189, 248, 0.25);
+          --r-text: #e6eef8;
+          --r-muted: #849bb8;
+          --r-accent: #38bdf8;
+        }
+        .card {
+          background: var(--r-bg);
+          color: var(--r-text);
+          border: 1px solid var(--r-border);
+          border-radius: var(--ha-card-border-radius, 12px);
+          overflow: hidden;
+          display: flex;
+          flex-direction: column;
+          height: ${heightCss};
+          min-height: 380px;
+          box-sizing: border-box;
+          user-select: none;
+        }
+        .topbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 7px 11px;
+          background: var(--r-panel);
+          border-bottom: 1px solid var(--r-border);
+          flex-shrink: 0;
+        }
+        .title-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .live-dot {
+          width: 8px; height: 8px; border-radius: 50%;
+          background: #22c55e; box-shadow: 0 0 8px #22c55e; flex-shrink: 0;
+        }
+        .live-dot.demo { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+        .live-dot.err { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+        .title {
+          font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
+          text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .badge {
+          font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          padding: 2px 6px; border-radius: 999px; border: 1px solid var(--r-border);
+          color: var(--r-accent); background: rgba(255,255,255,0.03); white-space: nowrap;
+        }
+        .controls { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
+        button {
+          background: rgba(255,255,255,0.04); color: var(--r-muted);
+          border: 1px solid var(--r-border); border-radius: 6px; padding: 4px 8px;
+          font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+          touch-action: manipulation;
+        }
+        button:hover { color: var(--r-text); }
+        button.active { color: var(--r-bg); background: var(--r-accent); border-color: var(--r-accent); }
+        .main { display: grid; grid-template-columns: 1fr 224px; flex: 1; min-height: 0; }
+        .scope-wrap { position: relative; min-width: 0; min-height: 0; background: var(--r-bg); overflow: hidden; }
+        canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+        .scope-hud-tl, .scope-hud-bl {
+          position: absolute; left: 8px; pointer-events: none;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 11px; line-height: 1.35; text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+        }
+        .scope-hud-tl { top: 8px; color: var(--r-text); }
+        .scope-hud-bl {
+          bottom: 8px; display: flex; align-items: center; gap: 6px;
+          background: rgba(4,8,16,0.8); padding: 3px 7px; border-radius: 6px; border: 1px solid var(--r-border);
+        }
+        .dbz-bar {
+          width: 68px; height: 7px; border-radius: 4px;
+          background: linear-gradient(90deg, #00e400, #00a800, #ffff00, #ff8c00, #ff0000, #c800ff);
+        }
+        .sidebar {
+          background: var(--r-panel); border-left: 1px solid var(--r-border);
+          display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+        }
+        .weather-strip {
+          padding: 8px 10px; border-bottom: 1px solid var(--r-border);
+          display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
+        }
+        .wx-temp { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+        .wx-meta { font-size: 11px; color: var(--r-muted); text-align: right; line-height: 1.25; }
+        .detail-box {
+          padding: 8px 10px; border-bottom: 1px solid var(--r-border);
+          background: rgba(255,255,255,0.025); flex-shrink: 0;
+        }
+        .detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; margin-bottom: 4px; }
+        .callsign { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 800; color: var(--r-accent); }
+        .ac-type { font-size: 11px; color: var(--r-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .detail-grid {
+          display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px;
+          font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .detail-grid span.lbl { color: var(--r-muted); display: block; font-size: 9px; text-transform: uppercase; }
+        .detail-grid span.val { color: var(--r-text); font-weight: 600; }
+        .list-header {
+          padding: 6px 10px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+          text-transform: uppercase; color: var(--r-muted); border-bottom: 1px solid var(--r-border);
+          display: flex; justify-content: space-between; flex-shrink: 0;
+        }
+        .flight-list { flex: 1; overflow-y: auto; min-height: 0; }
+        .flight-row {
+          padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,0.04);
+          display: flex; align-items: center; justify-content: space-between; gap: 6px;
+          cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+        }
+        .flight-row:hover { background: rgba(255,255,255,0.04); }
+        .flight-row.selected { background: rgba(56, 189, 248, 0.14); border-left: 3px solid var(--r-accent); padding-left: 7px; }
+        .row-left { display: flex; flex-direction: column; min-width: 0; }
+        .row-cs { font-weight: 700; color: var(--r-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .row-sub { font-size: 10px; color: var(--r-muted); }
+        .row-right { text-align: right; flex-shrink: 0; }
+        .row-alt { font-weight: 700; }
+        .row-dist { font-size: 10px; color: var(--r-muted); }
+        .empty { padding: 16px 10px; text-align: center; font-size: 11px; color: var(--r-muted); }
+        @media (max-width: 620px) {
+          .main { grid-template-columns: 1fr; grid-template-rows: 1fr 148px; }
+          .sidebar { border-left: none; border-top: 1px solid var(--r-border); }
+          .detail-box { display: none; }
+        }
+      </style>
+      <div class="card">
+        <div class="topbar">
+          <div class="title-group">
+            <span class="live-dot" id="liveDot"></span>
+            <span class="title" id="cardTitle">Home Radar</span>
+            <span class="badge" id="rangeBadge">35 mi RAD</span>
+          </div>
+          <div class="controls">
+            <button id="btnRange" title="Cycle range radius">35 mi</button>
+            <button id="btnMap" class="active" title="Cycle map underlay (Dark / Streets / Off)">MAP</button>
+            <button id="btnWx" class="active" title="Toggle weather radar">WX</button>
+            <button id="btnSweep" class="active" title="Toggle radar sweep">SWP</button>
+            <button id="btnTheme" title="Switch radar theme">THM</button>
+          </div>
+        </div>
+        <div class="main">
+          <div class="scope-wrap" id="scopeWrap">
+            <canvas id="radarCanvas"></canvas>
+            <div class="scope-hud-tl" id="hudTL"></div>
+            <div class="scope-hud-bl" id="hudBL">
+              <span id="radarTime">NEXRAD LIVE</span>
+              <div class="dbz-bar"></div>
+              <span>dBZ</span>
+            </div>
+          </div>
+          <div class="sidebar">
+            <div class="weather-strip" id="wxStrip">
+              <div class="wx-temp" id="wxTemp">--°</div>
+              <div class="wx-meta" id="wxMeta">Home Weather<br>--</div>
+            </div>
+            <div class="detail-box" id="detailBox">
+              <div class="detail-head">
+                <span class="callsign" id="dCallsign">SCANNING</span>
+                <span class="ac-type" id="dType">--</span>
+              </div>
+              <div class="detail-grid" id="dGrid">
+                <div><span class="lbl">ALT</span><span class="val">--</span></div>
+                <div><span class="lbl">SPD</span><span class="val">--</span></div>
+                <div><span class="lbl">DIST</span><span class="val">--</span></div>
+                <div><span class="lbl">HDG</span><span class="val">--</span></div>
+              </div>
+            </div>
+            <div class="list-header">
+              <span>NEAREST TRAFFIC</span>
+              <span id="acCount">0 ACFT</span>
+            </div>
+            <div class="flight-list" id="flightList">
+              <div class="empty">Waiting for aircraft feed…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this._canvas = this.shadowRoot.getElementById("radarCanvas");
+    this._ctx = this._canvas.getContext("2d");
+    this._scopeWrap = this.shadowRoot.getElementById("scopeWrap");
+
+    this.shadowRoot.getElementById("btnRange").addEventListener("click", () => {
+      const steps = [15, 35, 60, 120];
+      const idx = steps.indexOf(this._radiusMiles);
+      this._radiusMiles = steps[(idx + 1) % steps.length];
+      this._tileCache.clear();
+      this._radarCache.clear();
+      this._updateControlsUI();
+      this._fetchFlights();
+    });
+
+    this.shadowRoot.getElementById("btnMap").addEventListener("click", () => {
+      const modes = ["dark", "streets", "off"];
+      this._mapStyle = modes[(modes.indexOf(this._mapStyle) + 1) % modes.length];
+      this._showBasemap = this._mapStyle !== "off";
+      this._tileCache.clear();
+      this._updateControlsUI();
+    });
+
+    this.shadowRoot.getElementById("btnWx").addEventListener("click", () => {
+      this._showWeather = !this._showWeather;
+      this._updateControlsUI();
+    });
+
+    this.shadowRoot.getElementById("btnSweep").addEventListener("click", () => {
+      this._showSweep = !this._showSweep;
+      this._updateControlsUI();
+    });
+
+    this.shadowRoot.getElementById("btnTheme").addEventListener("click", () => {
+      const keys = Object.keys(THEMES);
+      this._theme = keys[(keys.indexOf(this._theme) + 1) % keys.length];
+      this._applyTheme();
+    });
+
+    this._canvas.addEventListener("click", (e) => this._handleCanvasClick(e));
+
+    this._resizeObserver = new ResizeObserver(() => this._resizeCanvas());
+    this._resizeObserver.observe(this._scopeWrap);
+
+    this._applyTheme();
+    this._updateControlsUI();
+    this._resizeCanvas();
+  }
+
+  _applyTheme() {
+    const t = this._getTheme();
+    this.style.setProperty("--r-bg", t.bg);
+    this.style.setProperty("--r-panel", t.panel);
+    this.style.setProperty("--r-border", t.border);
+    this.style.setProperty("--r-text", t.text);
+    this.style.setProperty("--r-muted", t.muted);
+    this.style.setProperty("--r-accent", t.accent);
+  }
+
+  _updateControlsUI() {
+    if (!this._rendered) return;
+    const unit = this._units;
+    const displayR = unit === "nm" ? Math.round(this._radiusMiles * MI_TO_NM) : this._radiusMiles;
+    this.shadowRoot.getElementById("cardTitle").textContent = this._config.title || "Home Radar";
+    this.shadowRoot.getElementById("rangeBadge").textContent = `${displayR} ${unit} RAD`;
+    this.shadowRoot.getElementById("btnRange").textContent = `${displayR} ${unit}`;
+    const mapBtn = this.shadowRoot.getElementById("btnMap");
+    mapBtn.classList.toggle("active", this._mapStyle !== "off");
+    mapBtn.textContent = this._mapStyle === "streets" ? "STR" : "MAP";
+    this.shadowRoot.getElementById("btnWx").classList.toggle("active", this._showWeather);
+    this.shadowRoot.getElementById("btnSweep").classList.toggle("active", this._showSweep);
+    this.shadowRoot.getElementById("hudBL").style.display = this._showWeather ? "flex" : "none";
+  }
+
+  _resizeCanvas() {
+    if (!this._canvas || !this._scopeWrap) return;
+    const rect = this._scopeWrap.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this._w = Math.max(1, Math.floor(rect.width));
+    this._h = Math.max(1, Math.floor(rect.height));
+    this._canvas.width = Math.floor(this._w * dpr);
+    this._canvas.height = Math.floor(this._h * dpr);
+    this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  _syncFromHass() {
+    if (!this._hass) return;
+    const wxId = this._config.weather_entity;
+    const wxState = wxId && this._hass.states[wxId];
+    if (wxState) {
+      const temp = wxState.attributes?.temperature;
+      const unit = wxState.attributes?.temperature_unit || "°F";
+      const wind = wxState.attributes?.wind_speed;
+      const windUnit = wxState.attributes?.wind_speed_unit || "mph";
+      const cond = String(wxState.state || "").replace(/-/g, " ");
+      this.shadowRoot.getElementById("wxTemp").textContent =
+        temp != null ? `${Math.round(temp)}${unit}` : "--°";
+      this.shadowRoot.getElementById("wxMeta").innerHTML =
+        `${cond || "Current"}<br>${wind != null ? `Wind ${Math.round(wind)} ${windUnit}` : "Local"}`;
+    }
+
+    const entityId = this._config.entity;
+    const flightState = entityId && this._hass.states[entityId];
+    if (flightState && !this._demoMode) {
+      const acRaw =
+        flightState.attributes?.aircraft ||
+        flightState.attributes?.ac ||
+        flightState.attributes?.flights;
+      if (Array.isArray(acRaw)) {
+        this._ingestAircraft(acRaw, "HA SENSOR");
+      }
+    }
+  }
+
+  _startLoops() {
+    this._fetchFlights();
+    this._fetchLocalWeather();
+    const pollSec = Math.max(5, Number(this._config.poll_interval) || 15);
+    this._pollTimer = setInterval(() => this._fetchFlights(), pollSec * 1000);
+    this._wxTimer = setInterval(() => this._fetchLocalWeather(), 10 * 60 * 1000);
+
+    const tick = (ts) => {
+      if (ts - this._lastFrameTs >= 40) {
+        const dt = Math.min(0.2, (ts - (this._lastFrameTs || ts)) / 1000);
+        this._lastFrameTs = ts;
+        this._stepSimulation(dt, ts);
+        this._draw();
+      }
+      this._rafId = requestAnimationFrame(tick);
+    };
+    this._rafId = requestAnimationFrame(tick);
+  }
+
+  async _fetchFlights() {
+    if (this._demoMode) {
+      this._ensureDemoPlanes();
+      this._feedSource = "DEMO";
+      this._updateStatusDot();
+      return;
+    }
+
+    const entityId = this._config.entity;
+    const flightState = entityId && this._hass?.states?.[entityId];
+    const haList =
+      flightState?.attributes?.aircraft ||
+      flightState?.attributes?.ac ||
+      flightState?.attributes?.flights;
+    if (Array.isArray(haList)) {
+      this._ingestAircraft(haList, "HA SENSOR");
+      return;
+    }
+
+    const { lat, lon } = this._getHomeCoords();
+
+    if (this._config.local_adsb_url) {
+      try {
+        const res = await fetch(this._config.local_adsb_url, { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          this._ingestAircraft(data.aircraft || data.ac || [], "LOCAL ADS-B");
+          return;
+        }
+      } catch (err) {
+        this._feedError = err.message;
+      }
+    }
+
+    try {
+      const rDegLat = (this._radiusMiles * 1.1) / 69.0;
+      const rDegLon = rDegLat / Math.max(0.2, Math.cos(lat * DEG2RAD));
+      const url = `https://opensky-network.org/api/states/all?lamin=${(lat - rDegLat).toFixed(4)}&lomin=${(lon - rDegLon).toFixed(4)}&lamax=${(lat + rDegLat).toFixed(4)}&lomax=${(lon + rDegLon).toFixed(4)}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const states = Array.isArray(data.states) ? data.states : [];
+        const normalized = states
+          .filter((s) => s[5] != null && s[6] != null)
+          .map((s) => ({
+            hex: s[0],
+            flight: (s[1] || s[0] || "").trim(),
+            lon: s[5],
+            lat: s[6],
+            alt_baro: s[7] != null ? Math.round(s[7] * 3.28084) : null,
+            gs: s[9] != null ? Math.round(s[9] * 1.94384) : null,
+            track: s[10] != null ? Math.round(s[10]) : 0,
+            baro_rate: s[11] != null ? Math.round(s[11] * 196.85) : 0,
+            squawk: s[14] || "",
+            t: "",
+            r: "",
+          }));
+        this._ingestAircraft(normalized, "OPENSKY");
+        return;
+      }
+    } catch (err) {
+      this._feedError = err.message;
+    }
+
+    this._updateStatusDot();
+  }
+
+  async _fetchLocalWeather() {
+    // Prefer Home Assistant weather entity when present
+    const wxId = this._config.weather_entity;
+    if (wxId && this._hass?.states?.[wxId]) return;
+
+    const { lat, lon } = this._getHomeCoords();
+    // 1. Try official NOAA / National Weather Service nearest ASOS station
+    try {
+      const ptRes = await fetch(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`);
+      if (ptRes.ok) {
+        const pt = await ptRes.json();
+        const stUrl = pt.properties?.observationStations;
+        if (stUrl) {
+          const stRes = await fetch(stUrl);
+          const stData = stRes.ok ? await stRes.json() : null;
+          const stationId = stData?.features?.[0]?.properties?.stationIdentifier;
+          if (stationId) {
+            const obsRes = await fetch(`https://api.weather.gov/stations/${stationId}/observations/latest`);
+            if (obsRes.ok) {
+              const props = (await obsRes.json()).properties || {};
+              const tempC = props.temperature?.value;
+              const windKmh = props.windSpeed?.value;
+              const gustKmh = props.windGust?.value;
+              const windDir = props.windDirection?.value;
+              const desc = props.textDescription || stationId;
+              if (tempC != null) {
+                const tempF = Math.round((tempC * 9) / 5 + 32);
+                const wMph = windKmh != null ? Math.round(windKmh * 0.621371) : null;
+                const gMph = gustKmh != null ? Math.round(gustKmh * 0.621371) : null;
+                const wStr = wMph != null
+                  ? `${compassLabel(windDir || 0)} ${wMph}${gMph ? "G" + gMph : ""} mph`
+                  : stationId;
+                this.shadowRoot.getElementById("wxTemp").textContent = `${tempF}°F`;
+                this.shadowRoot.getElementById("wxMeta").innerHTML = `${desc} (${stationId})<br>${wStr}`;
+                return;
+              }
+            }
+          }
+        }
+      }
+    } catch { /* fall through to Open-Meteo */ }
+
+    // 2. Fallback: Open-Meteo current observations
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`;
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const d = await res.json();
+      const cur = d.current;
+      if (cur) {
+        this.shadowRoot.getElementById("wxTemp").textContent = `${Math.round(cur.temperature_2m)}°F`;
+        const gust = cur.wind_gusts_10m ? `G${Math.round(cur.wind_gusts_10m)}` : "";
+        this.shadowRoot.getElementById("wxMeta").innerHTML =
+          `Open-Meteo<br>${compassLabel(cur.wind_direction_10m || 0)} ${Math.round(cur.wind_speed_10m)}${gust} mph`;
+      }
+    } catch { /* silent */ }
+  }
+
+  _ingestAircraft(rawList, source) {
+    const { lat: hLat, lon: hLon } = this._getHomeCoords();
+    const now = Date.now();
+    const parsed = [];
+
+    for (const a of rawList) {
+      const lat = Number(a.lat);
+      const lon = Number(a.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const distMi = haversineMiles(hLat, hLon, lat, lon);
+      if (distMi > this._radiusMiles * 1.12) continue;
+      const hex = String(a.hex || a.icao || a.id || `${lat}_${lon}`).toUpperCase();
+      const callsign = String(a.flight || a.callsign || a.r || hex).trim() || hex;
+      const alt = a.alt_baro === "ground" ? 0 : Number(a.alt_baro ?? a.alt ?? a.altitude ?? 0);
+      const gs = Number(a.gs ?? a.speed ?? 0);
+      const track = Number(a.track ?? a.heading ?? 0);
+      const vrate = Number(a.baro_rate ?? a.geom_rate ?? a.vrate ?? 0);
+      const type = a.t || a.type || "";
+
+      const trail = this._trails.get(hex) || [];
+      const last = trail[trail.length - 1];
+      if (!last || Math.abs(last.lat - lat) > 0.001 || Math.abs(last.lon - lon) > 0.001) {
+        trail.push({ lat, lon, ts: now });
+        if (trail.length > 18) trail.shift();
+        this._trails.set(hex, trail);
+      }
+
+      parsed.push({
+        hex,
+        callsign,
+        lat,
+        lon,
+        alt: Number.isFinite(alt) ? Math.round(alt) : null,
+        gs: Number.isFinite(gs) ? Math.round(gs) : null,
+        track: Number.isFinite(track) ? track : 0,
+        vrate: Number.isFinite(vrate) ? Math.round(vrate) : 0,
+        type,
+        cat: inferCategory(type, a.category, gs),
+        reg: a.r || a.reg || "",
+        squawk: a.squawk || "",
+        distMi,
+        bearing: bearingDeg(hLat, hLon, lat, lon),
+        updatedAt: now,
+      });
+    }
+
+    parsed.sort((a, b) => a.distMi - b.distMi);
+    this._aircraft = parsed;
+    this._feedSource = source;
+    this._feedError = null;
+    this._lastPollTs = now;
+
+    if (!this._selectedHex || !parsed.some((p) => p.hex === this._selectedHex)) {
+      this._selectedHex = parsed[0]?.hex || null;
+    }
+
+    this._updateStatusDot();
+    this._renderSidebarList();
+  }
+
+  _ensureDemoPlanes() {
+    if (this._demoPlanes) return;
+    const { lat, lon } = this._getHomeCoords();
+    const samples = [
+      { hex: "A51D02", flight: "UAL428", t: "B738", r: "N37267", alt_baro: 14200, gs: 335, track: 62, baro_rate: 1400, dLat: -0.45, dLon: -0.62 },
+      { hex: "A19F44", flight: "DAL1192", t: "A321", r: "N315DN", alt_baro: 28400, gs: 455, track: 245, baro_rate: 0, dLat: 0.72, dLon: 0.88 },
+      { hex: "A88B11", flight: "SWA204", t: "B38M", r: "N8712L", alt_baro: 9800, gs: 278, track: 138, baro_rate: -900, dLat: 0.50, dLon: -0.58 },
+      { hex: "A44C90", flight: "LIFE1", t: "EC35", r: "N911LF", alt_baro: 1850, gs: 128, track: 15, baro_rate: 0, dLat: -0.16, dLon: 0.14 },
+      { hex: "A72E03", flight: "FDX812", t: "B763", r: "N142FE", alt_baro: 35000, gs: 492, track: 285, baro_rate: 0, dLat: -0.95, dLon: 0.76 },
+      { hex: "A33C18", flight: "N428SP", t: "C172", r: "N428SP", alt_baro: 4600, gs: 112, track: 320, baro_rate: 250, dLat: -0.32, dLon: 0.44 },
+    ];
+    this._demoPlanes = samples.map((s) => ({ ...s, lat: lat + s.dLat, lon: lon + s.dLon }));
+  }
+
+  _stepSimulation(dt, ts) {
+    if (this._showSweep) {
+      this._sweepAngle = (this._sweepAngle + dt * 1.05) % (Math.PI * 2);
+    }
+
+    if (this._showWeather && this._radarPlaying) {
+      const hold = this._radarFrameIdx === IEM_NEXRAD_LAYERS.length - 1 ? 1800 : 750;
+      if (ts - this._lastRadarTick > hold) {
+        this._lastRadarTick = ts;
+        this._radarFrameIdx = (this._radarFrameIdx + 1) % IEM_NEXRAD_LAYERS.length;
+        const lbl = IEM_NEXRAD_LAYERS[this._radarFrameIdx].label;
+        const el = this.shadowRoot.getElementById("radarTime");
+        if (el) el.textContent = `NEXRAD ${lbl}`;
+        const bucket = Math.floor(Date.now() / 300000);
+        if (bucket !== this._lastRadarCacheBust) {
+          this._lastRadarCacheBust = bucket;
+          this._radarCache.clear();
+        }
+      }
+    }
+
+    const { lat: hLat, lon: hLon } = this._getHomeCoords();
+    if (this._demoMode && this._demoPlanes) {
+      for (const p of this._demoPlanes) {
+        const mph = p.gs * 1.15078;
+        const distMi = (mph / 3600) * dt * 20;
+        const rad = p.track * DEG2RAD;
+        p.lat += (distMi * Math.cos(rad)) / 69.0;
+        p.lon += (distMi * Math.sin(rad)) / (69.0 * Math.cos(hLat * DEG2RAD));
+        if (haversineMiles(hLat, hLon, p.lat, p.lon) > this._radiusMiles * 1.05) {
+          p.lat = hLat - (p.lat - hLat) * 0.85;
+          p.lon = hLon - (p.lon - hLon) * 0.85;
+        }
+      }
+      this._ingestAircraft(this._demoPlanes, "DEMO");
+    } else if (this._aircraft.length > 0) {
+      for (const p of this._aircraft) {
+        if (!p.gs || p.gs < 20) continue;
+        const mph = p.gs * 1.15078;
+        const distMi = (mph / 3600) * dt;
+        const rad = p.track * DEG2RAD;
+        p.lat += (distMi * Math.cos(rad)) / 69.0;
+        p.lon += (distMi * Math.sin(rad)) / (69.0 * Math.cos(hLat * DEG2RAD));
+        p.distMi = haversineMiles(hLat, hLon, p.lat, p.lon);
+      }
+    }
+  }
+
+  _updateStatusDot() {
+    const dot = this.shadowRoot.getElementById("liveDot");
+    if (!dot) return;
+    dot.classList.remove("demo", "err");
+    if (this._demoMode) dot.classList.add("demo");
+    else if (this._feedError && this._aircraft.length === 0) dot.classList.add("err");
+  }
+
+  _renderSidebarList() {
+    const listEl = this.shadowRoot.getElementById("flightList");
+    const countEl = this.shadowRoot.getElementById("acCount");
+    if (!listEl || !countEl) return;
+
+    const unit = this._units;
+    const conv = unit === "nm" ? MI_TO_NM : 1;
+    const inRange = this._aircraft.filter((a) => a.distMi <= this._radiusMiles);
+    countEl.textContent = `${inRange.length} ACFT`;
+
+    const sel = this._aircraft.find((a) => a.hex === this._selectedHex) || inRange[0] || null;
+    this._renderDetailBox(sel);
+
+    if (inRange.length === 0) {
+      listEl.innerHTML = `<div class="empty">No aircraft within ${Math.round(this._radiusMiles * conv)} ${unit}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = inRange
+      .slice(0, 24)
+      .map((a) => {
+        const col = altitudeColor(a.alt, this._theme);
+        const arrow = a.vrate > 250 ? "▲" : a.vrate < -250 ? "▼" : "•";
+        const altStr = a.alt != null ? `${a.alt.toLocaleString()} ft` : "--";
+        const distStr = `${(a.distMi * conv).toFixed(1)} ${unit} ${compassLabel(a.bearing)}`;
+        const activeCls = a.hex === this._selectedHex ? "selected" : "";
+        return `
+          <div class="flight-row ${activeCls}" data-hex="${a.hex}">
+            <div class="row-left">
+              <span class="row-cs">${a.callsign}</span>
+              <span class="row-sub">${a.type || a.hex}${a.reg ? ` · ${a.reg}` : ""}</span>
+            </div>
+            <div class="row-right">
+              <div class="row-alt" style="color:${col}">${arrow} ${altStr}</div>
+              <div class="row-dist">${distStr}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".flight-row").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._selectedHex = el.dataset.hex;
+        this._renderSidebarList();
+      });
+    });
+  }
+
+  _renderDetailBox(ac) {
+    const csEl = this.shadowRoot.getElementById("dCallsign");
+    const typeEl = this.shadowRoot.getElementById("dType");
+    const gridEl = this.shadowRoot.getElementById("dGrid");
+    if (!csEl || !gridEl) return;
+
+    if (!ac) {
+      csEl.textContent = "CLEAR SKY";
+      typeEl.textContent = this._feedSource;
+      gridEl.innerHTML = `
+        <div><span class="lbl">RADIUS</span><span class="val">${this._radiusMiles} mi</span></div>
+        <div><span class="lbl">FEED</span><span class="val">${this._feedSource}</span></div>
+      `;
+      return;
+    }
+
+    const unit = this._units;
+    const dist = (ac.distMi * (unit === "nm" ? MI_TO_NM : 1)).toFixed(1);
+    const vr = ac.vrate ? `${ac.vrate > 0 ? "+" : ""}${ac.vrate} fpm` : "LVL";
+    csEl.textContent = ac.callsign;
+    typeEl.textContent = [ac.type, ac.reg].filter(Boolean).join(" · ") || ac.hex;
+    gridEl.innerHTML = `
+      <div><span class="lbl">ALT / V/S</span><span class="val">${ac.alt != null ? ac.alt.toLocaleString() + " ft" : "--"} (${vr})</span></div>
+      <div><span class="lbl">SPEED</span><span class="val">${ac.gs != null ? ac.gs + " kts" : "--"}</span></div>
+      <div><span class="lbl">DISTANCE</span><span class="val">${dist} ${unit} ${compassLabel(ac.bearing)}</span></div>
+      <div><span class="lbl">HEADING</span><span class="val">${Math.round(ac.track)}° ${ac.squawk ? "SQ " + ac.squawk : ""}</span></div>
+    `;
+  }
+
+  _latLonToPixel(lat, lon, cx, cy, pxPerMile) {
+    const { lat: hLat, lon: hLon } = this._getHomeCoords();
+    const dyMi = (lat - hLat) * 69.0;
+    const dxMi = (lon - hLon) * 69.0 * Math.cos(hLat * DEG2RAD);
+    return { x: cx + dxMi * pxPerMile, y: cy - dyMi * pxPerMile };
+  }
+
+  _handleCanvasClick(e) {
+    const rect = this._canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const cx = this._w / 2;
+    const cy = this._h / 2;
+    const outerR = Math.min(this._w, this._h) * 0.415;
+    const pxPerMile = outerR / this._radiusMiles;
+
+    let best = null;
+    let bestD = 26;
+    for (const ac of this._aircraft) {
+      const pt = this._latLonToPixel(ac.lat, ac.lon, cx, cy, pxPerMile);
+      const d = Math.hypot(pt.x - mx, pt.y - my);
+      if (d < bestD) { bestD = d; best = ac; }
+    }
+    if (best) {
+      this._selectedHex = best.hex;
+      this._renderSidebarList();
+    }
+  }
+
+  _getTileImage(cache, key, url) {
+    let entry = cache.get(key);
+    if (!entry) {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      entry = { img, loaded: false, error: false };
+      img.onload = () => { entry.loaded = true; };
+      img.onerror = () => { entry.error = true; };
+      img.src = url;
+      cache.set(key, entry);
+    }
+    return entry;
+  }
+
+  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha) {
+    const { lat, lon } = this._getHomeCoords();
+    const milesPerPixel = this._radiusMiles / outerR;
+    const metersPerPixel = milesPerPixel * 1609.344;
+    const idealZoom = Math.log2(
+      (156543.03392 * Math.cos(lat * DEG2RAD)) / Math.max(1, metersPerPixel)
+    );
+    const z = Math.max(4, Math.min(11, Math.round(idealZoom)));
+    const tileMetersPerPx = (156543.03392 * Math.cos(lat * DEG2RAD)) / 2 ** z;
+    const tilePxOnCanvas = 256 * (tileMetersPerPx / metersPerPixel);
+    const centerTile = latLonToTileFloat(lat, lon, z);
+    const tilesNeeded = Math.ceil((Math.max(this._w, this._h) / tilePxOnCanvas) / 2) + 1;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (filter) ctx.filter = filter;
+
+    const minTx = Math.floor(centerTile.x) - tilesNeeded;
+    const maxTx = Math.floor(centerTile.x) + tilesNeeded;
+    const minTy = Math.floor(centerTile.y) - tilesNeeded;
+    const maxTy = Math.floor(centerTile.y) + tilesNeeded;
+    const maxIdx = 2 ** z;
+
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        if (ty < 0 || ty >= maxIdx) continue;
+        const wx = ((tx % maxIdx) + maxIdx) % maxIdx;
+        const url = urlBuilder(z, wx, ty);
+        const entry = this._getTileImage(cache, url, url);
+        if (entry.loaded) {
+          const dx = cx + (tx - centerTile.x) * tilePxOnCanvas;
+          const dy = cy + (ty - centerTile.y) * tilePxOnCanvas;
+          ctx.drawImage(entry.img, dx, dy, tilePxOnCanvas + 0.5, tilePxOnCanvas + 0.5);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  _draw() {
+    const ctx = this._ctx;
+    if (!ctx || !this._w || !this._h) return;
+    const t = this._getTheme();
+    const cx = this._w / 2;
+    const cy = this._h / 2;
+    const outerR = Math.min(this._w, this._h) * 0.415;
+    const pxPerMile = outerR / this._radiusMiles;
+    const now = performance.now();
+
+    ctx.fillStyle = t.bg;
+    ctx.fillRect(0, 0, this._w, this._h);
+
+    // Outer ambient bezel halo
+    const halo = ctx.createRadialGradient(cx, cy, outerR * 0.85, cx, cy, outerR * 1.14);
+    halo.addColorStop(0, `rgba(${t.sweepRgb}, 0.14)`);
+    halo.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, this._w, this._h);
+
+    // Clipped scope interior
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.clip();
+
+    const scopeGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, outerR);
+    scopeGrad.addColorStop(0, t.scopeBg);
+    scopeGrad.addColorStop(0.85, t.bg);
+    scopeGrad.addColorStop(1, "#02050a");
+    ctx.fillStyle = scopeGrad;
+    ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+
+    if (this._mapStyle !== "off") {
+      const isStreets = this._mapStyle === "streets";
+      const urlFn = isStreets
+        ? (z, x, y) => `https://a.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`
+        : (z, x, y) => `https://a.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+      const filter = isStreets ? "brightness(0.76) contrast(1.08)" : t.tileFilter;
+      this._drawTileLayer(ctx, cx, cy, outerR, urlFn, this._tileCache, filter, 0.96);
+    }
+
+    if (this._showWeather) {
+      const layer = IEM_NEXRAD_LAYERS[this._radarFrameIdx].id;
+      const bust = this._lastRadarCacheBust;
+      this._drawTileLayer(
+        ctx, cx, cy, outerR,
+        (z, x, y) => `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${layer}/${z}/${x}/${y}.png?t=${bust}`,
+        this._radarCache, null, 0.64
+      );
+    }
+
+    // Smooth Conic Phosphor Radar Sweep
+    if (this._showSweep) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (typeof ctx.createConicGradient === "function") {
+        const grad = ctx.createConicGradient(this._sweepAngle - 1.1, 0, 0);
+        grad.addColorStop(0, `rgba(${t.sweepRgb}, 0)`);
+        grad.addColorStop(0.11, `rgba(${t.sweepRgb}, 0.05)`);
+        grad.addColorStop(0.17, `rgba(${t.sweepRgb}, 0.24)`);
+        grad.addColorStop(0.175, `rgba(${t.sweepRgb}, 0.80)`);
+        grad.addColorStop(0.18, `rgba(${t.sweepRgb}, 0)`);
+        grad.addColorStop(1, `rgba(${t.sweepRgb}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.rotate(this._sweepAngle);
+      ctx.strokeStyle = t.accent;
+      ctx.lineWidth = 1.7;
+      ctx.shadowColor = t.accent;
+      ctx.shadowBlur = 7;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(outerR, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle CRT inner glass edge shadow
+    const edgeGrad = ctx.createRadialGradient(cx, cy, outerR * 0.86, cx, cy, outerR);
+    edgeGrad.addColorStop(0, "rgba(0,0,0,0)");
+    edgeGrad.addColorStop(1, "rgba(0,0,0,0.42)");
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+
+    ctx.restore(); // unclip
+
+    // Radial spokes & proportional concentric range rings (5 / 15 / 25 / 35 mi for 35 mi radius)
+    ctx.save();
+    ctx.strokeStyle = t.crosshair;
+    ctx.lineWidth = 1;
+    for (let deg = 0; deg < 360; deg += 30) {
+      const rad = (deg - 90) * DEG2RAD;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(rad) * 10, cy + Math.sin(rad) * 10);
+      ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+      ctx.stroke();
+    }
+
+    const unit = this._units;
+    const conv = unit === "nm" ? MI_TO_NM : 1;
+    const rings =
+      this._radiusMiles === 35 ? [5, 15, 25, 35] :
+      this._radiusMiles === 15 ? [5, 10, 15] :
+      this._radiusMiles === 60 ? [15, 30, 45, 60] :
+      this._radiusMiles === 120 ? [30, 60, 90, 120] :
+      [this._radiusMiles * 0.25, this._radiusMiles * 0.5, this._radiusMiles * 0.75, this._radiusMiles];
+
+    ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    rings.forEach((mi, idx) => {
+      const r = (mi / this._radiusMiles) * outerR;
+      const isOuter = idx === rings.length - 1;
+      const distVal = Math.round(mi * conv);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = isOuter ? t.ringOuter : t.ring;
+      ctx.lineWidth = isOuter ? 2.0 : 1.05;
+      ctx.setLineDash(isOuter ? [] : [4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = "rgba(4,8,16,0.85)";
+      ctx.fillRect(cx - 21, cy - r - 6.5, 42, 13);
+      ctx.fillStyle = isOuter ? t.accent : t.text;
+      ctx.fillText(`${distVal}${unit}`, cx, cy - r);
+    });
+
+    // Graduated 5° / 15° / 30° outer azimuth bezel
+    for (let deg = 0; deg < 360; deg += 5) {
+      const rad = (deg - 90) * DEG2RAD;
+      const isMajor = deg % 30 === 0;
+      const isMid = deg % 15 === 0;
+      const outer = outerR + (isMajor ? 7 : isMid ? 4.5 : 2.5);
+      ctx.strokeStyle = isMajor ? t.ringOuter : t.tick;
+      ctx.lineWidth = isMajor ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+      ctx.lineTo(cx + Math.cos(rad) * outer, cy + Math.sin(rad) * outer);
+      ctx.stroke();
+
+      if (isMajor) {
+        const labelR = outerR + 15.5;
+        const isCard = deg % 90 === 0;
+        const lbl = deg === 0 ? "N" : deg === 90 ? "E" : deg === 180 ? "S" : deg === 270 ? "W" : String(deg).padStart(3, "0");
+        ctx.font = isCard ? "800 11.5px ui-monospace, monospace" : "600 9px ui-monospace, monospace";
+        ctx.fillStyle = isCard ? t.accent : t.muted;
+        ctx.fillText(lbl, cx + Math.cos(rad) * labelR, cy + Math.sin(rad) * labelR);
+      }
+    }
+
+    // Expanding home ping + diamond crosshair
+    const pingFrac = (now % 2800) / 2800;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4 + pingFrac * 22, 0, Math.PI * 2);
+    ctx.strokeStyle = t.home;
+    ctx.globalAlpha = (1 - pingFrac) * 0.55;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = t.home;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy); ctx.lineTo(cx - 4, cy);
+    ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 10, cy);
+    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy - 4);
+    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + 10);
+    ctx.stroke();
+    ctx.fillStyle = t.home;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 4.5); ctx.lineTo(cx + 4.5, cy);
+    ctx.lineTo(cx, cy + 4.5); ctx.lineTo(cx - 4.5, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Aircraft blips with sweep bloom, velocity vectors & corner-bracket reticle
+    for (const ac of this._aircraft) {
+      if (ac.distMi > this._radiusMiles * 1.03) continue;
+      const pt = this._latLonToPixel(ac.lat, ac.lon, cx, cy, pxPerMile);
+      const col = altitudeColor(ac.alt, this._theme);
+      const isSelected = ac.hex === this._selectedHex;
+
+      const acAngle = Math.atan2(pt.y - cy, pt.x - cx);
+      let delta = (this._sweepAngle - acAngle) % (Math.PI * 2);
+      if (delta < 0) delta += Math.PI * 2;
+      const bloom = this._showSweep && delta < 0.7 ? 1 - delta / 0.7 : 0;
+
+      const trail = this._trails.get(ac.hex);
+      if (trail && trail.length > 1) {
+        ctx.beginPath();
+        trail.forEach((tp, idx) => {
+          const p = this._latLonToPixel(tp.lat, tp.lon, cx, cy, pxPerMile);
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = isSelected ? 0.72 : 0.3 + bloom * 0.25;
+        ctx.lineWidth = isSelected ? 2 : 1.2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Velocity leader vector
+      if (ac.gs && ac.gs > 40) {
+        const hdgRad = (ac.track || 0) * DEG2RAD;
+        const vecLen = Math.min(22, Math.max(8, (ac.gs / 500) * 18));
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.lineTo(pt.x + Math.sin(hdgRad) * vecLen, pt.y - Math.cos(hdgRad) * vecLen);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      if (bloom > 0.15) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 7 + (1 - bloom) * 11, 0, Math.PI * 2);
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = bloom * 0.6;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      if (isSelected) {
+        const s = 13.5, b = 4.5;
+        ctx.strokeStyle = t.accent;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(pt.x - s, pt.y - s + b); ctx.lineTo(pt.x - s, pt.y - s); ctx.lineTo(pt.x - s + b, pt.y - s);
+        ctx.moveTo(pt.x + s - b, pt.y - s); ctx.lineTo(pt.x + s, pt.y - s); ctx.lineTo(pt.x + s, pt.y - s + b);
+        ctx.moveTo(pt.x + s, pt.y + s - b); ctx.lineTo(pt.x + s, pt.y + s); ctx.lineTo(pt.x + s - b, pt.y + s);
+        ctx.moveTo(pt.x - s + b, pt.y + s); ctx.lineTo(pt.x - s, pt.y + s); ctx.lineTo(pt.x - s, pt.y + s - b);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate((ac.track || 0) * DEG2RAD);
+      if (bloom > 0.2 || isSelected) {
+        ctx.shadowColor = col;
+        ctx.shadowBlur = isSelected ? 10 : 8 * bloom;
+      }
+      drawAircraftIcon(ctx, ac.cat, col);
+      ctx.restore();
+
+      if (this._showLabels || isSelected) {
+        const altK = ac.alt != null ? `${Math.round(ac.alt / 100)}` : "--";
+        const label = `${ac.callsign} FL${altK.padStart(3, "0")}`;
+        ctx.font = isSelected
+          ? "700 10px ui-monospace, SFMono-Regular, Menlo, monospace"
+          : "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const tw = ctx.measureText(label).width;
+        const lx = pt.x + 12, ly = pt.y - 8;
+        ctx.strokeStyle = "rgba(148,163,184,0.38)";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(pt.x + 5, pt.y - 4);
+        ctx.lineTo(lx, ly);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(4, 8, 16, 0.82)";
+        ctx.fillRect(lx, ly - 6.5, tw + 6, 13);
+        ctx.fillStyle = isSelected ? "#ffffff" : col;
+        ctx.fillText(label, lx + 3, ly);
+      }
+    }
+
+    ctx.restore();
+
+    const hud = this.shadowRoot.getElementById("hudTL");
+    if (hud) {
+      const { lat, lon } = this._getHomeCoords();
+      const inRange = this._aircraft.filter((a) => a.distMi <= this._radiusMiles).length;
+      hud.innerHTML = `HOME ${lat.toFixed(3)}, ${lon.toFixed(3)}<br>${inRange} IN RANGE · ${this._feedSource}`;
+    }
+  }
+}
+
+customElements.define("flight-weather-radar-card", FlightWeatherRadarCard);
+
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: "flight-weather-radar-card",
+  name: "Flight Tracker & Weather Radar Card",
+  description: "120-mile tactical home radar scope with azimuth bezel, phosphor sweep, live ADS-B traffic, and animated NEXRAD weather radar.",
+  preview: true,
+});
+
+console.info(
+  `%c FLIGHT-WEATHER-RADAR-CARD %c v${CARD_VERSION} `,
+  "color:#040810;background:#38bdf8;font-weight:700;padding:2px 6px;border-radius:4px 0 0 4px;",
+  "color:#e6eef8;background:#0a1220;font-weight:600;padding:2px 6px;border-radius:0 4px 4px 0;"
+);

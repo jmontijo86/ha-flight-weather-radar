@@ -1,0 +1,52 @@
+# =============================================================================
+# Home Assistant configuration.yaml snippet
+#
+# Automatically uses your Home Assistant `zone.home` coordinates!
+# Polls adsb.lol every 15 seconds server-side (35 NM ≈ 40 mi radius, ZERO CORS
+# issues, free, no API key) and trims to compact fields under HA's 16 KB limit.
+# =============================================================================
+
+command_line:
+  - sensor:
+      name: "Nearby Flights"
+      unique_id: nearby_flights_adsb
+      icon: mdi:airplane
+      unit_of_measurement: "aircraft"
+      scan_interval: 15
+      command: >
+        curl -s --max-time 8 "https://api.adsb.lol/v2/point/{{ state_attr('zone.home', 'latitude') }}/{{ state_attr('zone.home', 'longitude') }}/35"
+        | jq -c '{
+            count: ((.ac // []) | length),
+            ac: (
+              (.ac // [])
+              | map(select(.lat != null and .lon != null))
+              | sort_by(.dst // 999)
+              | .[0:50]
+              | map({
+                  hex, flight, t, r, lat, lon,
+                  alt_baro, gs, track, baro_rate, squawk, category
+                })
+            )
+          }'
+      value_template: "{{ value_json.count | default(0) }}"
+      json_attributes:
+        - ac
+
+# =============================================================================
+# ALTERNATIVE (Pure REST sensor — replace YOUR_LAT / YOUR_LON):
+# =============================================================================
+# rest:
+#   - resource: "https://api.adsb.lol/v2/point/YOUR_LAT/YOUR_LON/35"
+#     scan_interval: 15
+#     headers:
+#       Accept: application/json
+#       User-Agent: HomeAssistant-FlightRadar/1.2
+#     sensor:
+#       - name: "Nearby Flights"
+#         unique_id: nearby_flights_adsb
+#         icon: mdi:airplane
+#         value_template: "{{ (value_json.ac | default([])) | length }}"
+#         json_attributes_path: "$"
+#         json_attributes:
+#           - ac
+#           - now
