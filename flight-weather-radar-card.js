@@ -6,15 +6,14 @@
  *
  * Features:
  * - Auto-centers on Home Assistant's configured home coordinates (hass.config.latitude / longitude)
- * - Standardized full-bleed 7-inch widescreen layout (800x480 / 1024x600) with edge-to-edge map & radar
+ * - Formatted specifically for XZE ATM0700D4 7.0" TFT LCD (800x480 / 5:3 widescreen) full-screen display
  * - 35-mile default radius (70-mile diameter) with proportional concentric rings (5 / 15 / 25 / 35 mi)
- * - Tactical radar overlay: full-viewport phosphor sweep with aircraft blip bloom, expanding home ping,
- *   velocity vectors, corner-bracket target lock, and category-aware silhouettes (jet / heavy / prop / heli)
- * - Live animated NOAA/IEM NEXRAD weather radar (clear-air clutter filtered) + watermark-free Esri ArcGIS basemap
+ * - Upper-right Time, Date & Live Weather HUD over dark glass; zero right sidebar; tap any plane for telemetry
+ * - TV-grade >=20 dBZ clutter-filtered NEXRAD radar + broadcast emerald-green Doppler sweep + Esri dark map
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.6.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -238,7 +237,10 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._theme = "modern";
     this._radiusMiles = 35; // 35-mile radius (70-mile diameter) default
     this._mapStyle = "dark"; // "dark" (Esri 3-layer dark), "streets" (Esri Street Map), or "off"
-    this._displayShape = "rect"; // "rect" (7-inch full-bleed widescreen) or "scope" (circular bezel)
+    this._displayShape = "rect"; // "rect" (full-bleed XZE ATM0700D4 800x480) or "scope"
+    this._showSidebar = false;
+    this._showHeader = true;
+    this._userPickedHex = false;
     this._units = "mi";
   }
 
@@ -250,6 +252,8 @@ class FlightWeatherRadarCard extends HTMLElement {
       theme: "modern",
       map_style: "dark",
       display_shape: "rect",
+      show_sidebar: false,
+      show_header: true,
       entity: "sensor.nearby_flights",
       weather_entity: "weather.forecast_home",
       show_weather_radar: true,
@@ -267,6 +271,8 @@ class FlightWeatherRadarCard extends HTMLElement {
       theme: "modern",
       map_style: "dark",
       display_shape: "rect",
+      show_sidebar: false,
+      show_header: true,
       show_weather_radar: true,
       show_basemap: true,
       show_sweep: true,
@@ -279,6 +285,8 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._units = this._config.units === "nm" ? "nm" : "mi";
     this._theme = THEMES[this._config.theme] ? this._config.theme : "modern";
     this._displayShape = this._config.display_shape === "scope" ? "scope" : "rect";
+    this._showSidebar = Boolean(this._config.show_sidebar);
+    this._showHeader = this._config.show_header !== false;
     this._showWeather = this._config.show_weather_radar !== false;
     this._showBasemap = this._config.show_basemap !== false;
     this._mapStyle = !this._showBasemap
@@ -339,17 +347,17 @@ class FlightWeatherRadarCard extends HTMLElement {
   _renderShell() {
     this._rendered = true;
     const hCfg = this._config.height;
-    const is7InFixed = hCfg === "7in" || hCfg === "kiosk";
+    const isKiosk = hCfg === "100vh" || hCfg === "7in" || hCfg === "kiosk" || !this._showHeader;
     const heightCss =
-      hCfg === "full"
+      hCfg === "100vh"
+        ? "100vh"
+        : hCfg === "full"
         ? "calc(100vh - 58px)"
-        : is7InFixed
-        ? "min(100vh, 600px)"
         : typeof hCfg === "string" && hCfg.trim()
         ? hCfg.trim()
         : Number(hCfg) > 0
         ? `${Number(hCfg)}px`
-        : "min(84vh, 600px)";
+        : "auto";
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -358,35 +366,52 @@ class FlightWeatherRadarCard extends HTMLElement {
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
           --r-bg: #040810;
           --r-panel: #0a1220;
-          --r-border: rgba(56, 189, 248, 0.25);
+          --r-border: rgba(56, 189, 248, 0.28);
           --r-text: #e6eef8;
-          --r-muted: #849bb8;
+          --r-muted: #8ca4c0;
           --r-accent: #38bdf8;
         }
+        /* Formatted for XZE ATM0700D4 7.0" TFT LCD (800x480 / 5:3 landscape) */
         .card {
           background: var(--r-bg);
           color: var(--r-text);
-          border: 1px solid var(--r-border);
-          border-radius: var(--ha-card-border-radius, 10px);
+          border: ${isKiosk ? "none" : "1px solid var(--r-border)"};
+          border-radius: ${isKiosk ? "0" : "var(--ha-card-border-radius, 10px)"};
           overflow: hidden;
           display: flex;
           flex-direction: column;
+          width: 100%;
+          max-width: ${isKiosk ? "100vw" : "calc((100vh - 58px) * 800 / 480)"};
+          aspect-ratio: 800 / 480;
           height: ${heightCss};
-          min-height: 360px;
+          max-height: ${isKiosk ? "100vh" : "calc(100vh - 58px)"};
+          margin: 0 auto;
+          min-height: 320px;
           box-sizing: border-box;
           user-select: none;
         }
+        /* Native 800x480 XZE ATM0700D4 fullscreen fit */
+        @media (max-width: 820px) and (max-height: 500px) {
+          .card {
+            max-width: 100vw;
+            width: 100vw;
+            height: 100vh;
+            max-height: 100vh;
+            border: none;
+            border-radius: 0;
+          }
+        }
         .topbar {
-          display: flex;
+          display: ${this._showHeader ? "flex" : "none"};
           align-items: center;
           justify-content: space-between;
-          gap: 8px;
-          padding: 6px 10px;
+          gap: 6px;
+          padding: 4px 8px;
           background: var(--r-panel);
           border-bottom: 1px solid var(--r-border);
           flex-shrink: 0;
         }
-        .title-group { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        .title-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
         .live-dot {
           width: 8px; height: 8px; border-radius: 50%;
           background: #22c55e; box-shadow: 0 0 8px #22c55e; flex-shrink: 0;
@@ -394,78 +419,138 @@ class FlightWeatherRadarCard extends HTMLElement {
         .live-dot.demo { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
         .live-dot.err { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
         .title {
-          font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em;
+          font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em;
           text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
         .badge {
-          font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          padding: 2px 6px; border-radius: 999px; border: 1px solid var(--r-border);
+          font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          padding: 1.5px 6px; border-radius: 999px; border: 1px solid var(--r-border);
           color: var(--r-accent); background: rgba(255,255,255,0.04); white-space: nowrap;
         }
         .controls { display: flex; align-items: center; gap: 4px; overflow-x: auto; }
         button {
-          background: rgba(255,255,255,0.04); color: var(--r-muted);
-          border: 1px solid var(--r-border); border-radius: 6px; padding: 4px 8px;
-          min-height: 26px; font-size: 10.5px; font-weight: 700; cursor: pointer;
+          background: rgba(255,255,255,0.05); color: var(--r-muted);
+          border: 1px solid var(--r-border); border-radius: 6px; padding: 3px 7px;
+          min-height: 24px; font-size: 10px; font-weight: 700; cursor: pointer;
           white-space: nowrap; touch-action: manipulation;
         }
         button:hover { color: var(--r-text); }
         button.active { color: var(--r-bg); background: var(--r-accent); border-color: var(--r-accent); }
-        .main { display: grid; grid-template-columns: 1fr 240px; flex: 1; min-height: 0; }
+        .main {
+          display: grid;
+          grid-template-columns: ${this._showSidebar ? "1fr 224px" : "1fr"};
+          flex: 1;
+          min-height: 0;
+        }
         .scope-wrap { position: relative; min-width: 0; min-height: 0; background: var(--r-bg); overflow: hidden; }
         canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+
+        /* Crisp high-contrast HUD overlays tuned for XZE ATM0700D4 800x480 TFT */
         .scope-hud-tl, .scope-hud-tr, .scope-hud-bl, .scope-hud-br {
           position: absolute; pointer-events: none;
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 10.5px; line-height: 1.3; text-shadow: 0 1px 3px rgba(0,0,0,0.95);
+          text-shadow: 0 1px 3px rgba(0,0,0,0.95);
         }
         .scope-hud-tl {
           top: 8px; left: 8px; color: var(--r-text);
-          background: rgba(4,8,16,0.74); border: 1px solid var(--r-border);
-          padding: 4px 7px; border-radius: 6px; backdrop-filter: blur(4px);
+          font-size: 10.5px; line-height: 1.35;
+          background: rgba(4, 8, 16, 0.78); border: 1px solid var(--r-border);
+          padding: 5px 8px; border-radius: 8px; backdrop-filter: blur(5px);
+          display: flex; align-items: center; gap: 6px;
         }
+        .hud-dot {
+          width: 7px; height: 7px; border-radius: 50%;
+          background: #22c55e; box-shadow: 0 0 7px #22c55e; flex-shrink: 0;
+        }
+        .hud-dot.demo { background: #f59e0b; box-shadow: 0 0 7px #f59e0b; }
+        .hud-dot.err { background: #ef4444; box-shadow: 0 0 7px #ef4444; }
+
+        /* Upper-Right Time, Date & Weather HUD Card */
         .scope-hud-tr {
-          top: 8px; right: 8px; color: var(--r-text); text-align: right;
-          background: rgba(4,8,16,0.74); border: 1px solid var(--r-border);
-          padding: 4px 8px; border-radius: 6px; backdrop-filter: blur(4px);
-          font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums;
+          top: 8px; right: 8px; text-align: right;
+          background: rgba(4, 8, 16, 0.84); border: 1px solid var(--r-border);
+          padding: 7px 11px; border-radius: 10px; backdrop-filter: blur(6px);
+          min-width: 148px;
+          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
         }
+        .hud-time {
+          font-size: 24px; font-weight: 800; color: #f8fafc; line-height: 1.05;
+          letter-spacing: -0.01em; font-variant-numeric: tabular-nums;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .hud-date {
+          font-size: 11px; font-weight: 700; color: var(--r-accent);
+          letter-spacing: 0.04em; text-transform: uppercase; margin-top: 2px;
+        }
+        .hud-div {
+          height: 1px; background: var(--r-border); margin: 5px 0;
+        }
+        .hud-wx-top {
+          display: flex; align-items: baseline; justify-content: flex-end; gap: 7px;
+        }
+        .hud-temp {
+          font-size: 21px; font-weight: 800; color: var(--r-accent);
+          font-variant-numeric: tabular-nums; line-height: 1;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .hud-cond {
+          font-size: 11.5px; font-weight: 700; color: var(--r-text);
+          text-transform: capitalize;
+        }
+        .hud-wx-sub {
+          font-size: 10px; color: var(--r-muted); margin-top: 2px;
+        }
+
         .scope-hud-bl {
           bottom: 8px; left: 8px; display: flex; align-items: center; gap: 6px;
-          background: rgba(4,8,16,0.82); padding: 3px 7px; border-radius: 6px;
+          font-size: 10px;
+          background: rgba(4,8,16,0.82); padding: 4px 8px; border-radius: 7px;
           border: 1px solid var(--r-border); backdrop-filter: blur(4px);
         }
         .scope-hud-br {
           bottom: 8px; right: 8px; display: flex; align-items: center; gap: 6px;
-          background: rgba(4,8,16,0.82); padding: 3px 7px; border-radius: 6px;
+          background: rgba(4,8,16,0.82); padding: 4px 8px; border-radius: 7px;
           border: 1px solid var(--r-border); backdrop-filter: blur(4px); font-size: 9.5px;
         }
         .alt-key { display: inline-flex; align-items: center; gap: 3px; color: var(--r-text); }
         .alt-dot { width: 6.5px; height: 6.5px; border-radius: 50%; display: inline-block; }
         .dbz-bar {
-          width: 62px; height: 6.5px; border-radius: 4px;
+          width: 60px; height: 6.5px; border-radius: 4px;
           background: linear-gradient(90deg, #00e400, #00a800, #ffff00, #ff8c00, #ff0000, #c800ff);
         }
+
+        /* Compact tap-to-inspect selected aircraft chip (bottom-center) */
+        .ac-chip {
+          position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%);
+          display: none; align-items: center; gap: 8px;
+          background: rgba(4, 10, 20, 0.90); border: 1px solid var(--r-accent);
+          border-radius: 8px; padding: 5px 10px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+          color: var(--r-text); white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+          z-index: 4;
+        }
+        .ac-chip.visible { display: flex; }
+        .ac-chip-cs { font-weight: 800; color: var(--r-accent); font-size: 12.5px; }
+        .ac-chip-close {
+          background: transparent; border: none; color: var(--r-muted);
+          padding: 0 2px; min-height: auto; font-size: 13px; cursor: pointer;
+        }
+
         .sidebar {
+          display: ${this._showSidebar ? "flex" : "none"};
           background: var(--r-panel); border-left: 1px solid var(--r-border);
-          display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+          flex-direction: column; min-height: 0; overflow: hidden;
         }
-        .weather-strip {
-          padding: 7px 10px; border-bottom: 1px solid var(--r-border);
-          display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
-        }
-        .wx-temp { font-size: 20px; font-weight: 800; color: var(--r-accent); font-variant-numeric: tabular-nums; line-height: 1; }
-        .wx-meta { font-size: 10.5px; color: var(--r-muted); text-align: right; line-height: 1.25; }
         .detail-box {
           padding: 7px 10px; border-bottom: 1px solid var(--r-border);
           background: rgba(255,255,255,0.025); flex-shrink: 0;
         }
         .detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; margin-bottom: 4px; }
-        .callsign { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 800; color: var(--r-accent); }
-        .ac-type { font-size: 10.5px; color: var(--r-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .callsign { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 800; color: var(--r-accent); }
+        .ac-type { font-size: 10px; color: var(--r-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
         .detail-grid {
           display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px;
-          font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         }
         .detail-grid span.lbl { color: var(--r-muted); display: block; font-size: 8.5px; text-transform: uppercase; }
         .detail-grid span.val { color: var(--r-text); font-weight: 600; }
@@ -476,9 +561,9 @@ class FlightWeatherRadarCard extends HTMLElement {
         }
         .flight-list { flex: 1; overflow-y: auto; min-height: 0; }
         .flight-row {
-          padding: 5.5px 10px; border-bottom: 1px solid rgba(255,255,255,0.04);
+          padding: 5px 10px; border-bottom: 1px solid rgba(255,255,255,0.04);
           display: flex; align-items: center; justify-content: space-between; gap: 6px;
-          cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+          cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
         }
         .flight-row:hover { background: rgba(255,255,255,0.04); }
         .flight-row.selected { background: rgba(56, 189, 248, 0.14); border-left: 3px solid var(--r-accent); padding-left: 7px; }
@@ -489,24 +574,6 @@ class FlightWeatherRadarCard extends HTMLElement {
         .row-alt { font-weight: 700; }
         .row-dist { font-size: 9.5px; color: var(--r-muted); }
         .empty { padding: 14px 10px; text-align: center; font-size: 11px; color: var(--r-muted); }
-        /* Standardized 7-inch landscape screen tuning (800x480 / 1024x600) */
-        @media (max-width: 1040px), (max-height: 620px) {
-          .topbar { padding: 4px 8px; }
-          .main { grid-template-columns: 1fr 216px; }
-          .title { font-size: 11.5px; }
-          button { padding: 3px 6px; font-size: 10px; min-height: 24px; }
-          .weather-strip { padding: 5px 8px; }
-          .wx-temp { font-size: 18px; }
-          .detail-box { padding: 5px 8px; }
-          .callsign { font-size: 13.5px; }
-          .detail-grid { font-size: 10px; gap: 3px 6px; }
-          .flight-row { padding: 4.5px 8px; font-size: 10.5px; }
-        }
-        @media (max-width: 620px) {
-          .main { grid-template-columns: 1fr; grid-template-rows: 1fr 148px; }
-          .sidebar { border-left: none; border-top: 1px solid var(--r-border); }
-          .detail-box, .scope-hud-br { display: none; }
-        }
       </style>
       <div class="card">
         <div class="topbar">
@@ -519,7 +586,7 @@ class FlightWeatherRadarCard extends HTMLElement {
             <button id="btnRange" title="Cycle range radius">35 mi</button>
             <button id="btnMap" class="active" title="Cycle map underlay (Dark / Streets / Off)">MAP</button>
             <button id="btnWx" class="active" title="Toggle weather radar">WX</button>
-            <button id="btnSweep" class="active" title="Toggle radar sweep">SWP</button>
+            <button id="btnSweep" class="active" title="Toggle Doppler sweep">SWP</button>
             <button id="btnTheme" title="Switch radar theme">THM</button>
             <button id="btnSim" title="Toggle simulated demo flights">SIM</button>
           </div>
@@ -527,8 +594,25 @@ class FlightWeatherRadarCard extends HTMLElement {
         <div class="main">
           <div class="scope-wrap" id="scopeWrap">
             <canvas id="radarCanvas"></canvas>
-            <div class="scope-hud-tl" id="hudTL"></div>
-            <div class="scope-hud-tr" id="hudClock">--:--</div>
+            <div class="scope-hud-tl">
+              <span class="hud-dot" id="hudDot"></span>
+              <span id="hudTL">INITIALIZING</span>
+            </div>
+            <div class="scope-hud-tr" id="hudTR">
+              <div class="hud-time" id="hudClock">--:--</div>
+              <div class="hud-date" id="hudDate">---</div>
+              <div class="hud-div"></div>
+              <div class="hud-wx-top">
+                <span class="hud-cond" id="wxCond">--</span>
+                <span class="hud-temp" id="wxTemp">--°</span>
+              </div>
+              <div class="hud-wx-sub" id="wxSub">Wind --</div>
+            </div>
+            <div class="ac-chip" id="acChip">
+              <span class="ac-chip-cs" id="chipCs">--</span>
+              <span id="chipInfo">--</span>
+              <button class="ac-chip-close" id="chipClose" title="Dismiss">✕</button>
+            </div>
             <div class="scope-hud-bl" id="hudBL">
               <span id="radarTime">NEXRAD LIVE</span>
               <div class="dbz-bar"></div>
@@ -543,10 +627,6 @@ class FlightWeatherRadarCard extends HTMLElement {
             </div>
           </div>
           <div class="sidebar">
-            <div class="weather-strip" id="wxStrip">
-              <div class="wx-temp" id="wxTemp">--°</div>
-              <div class="wx-meta" id="wxMeta">Home Weather<br>--</div>
-            </div>
             <div class="detail-box" id="detailBox">
               <div class="detail-head">
                 <span class="callsign" id="dCallsign">SCANNING</span>
@@ -574,6 +654,13 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._canvas = this.shadowRoot.getElementById("radarCanvas");
     this._ctx = this._canvas.getContext("2d");
     this._scopeWrap = this.shadowRoot.getElementById("scopeWrap");
+
+    this.shadowRoot.getElementById("chipClose").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._userPickedHex = false;
+      this._selectedHex = null;
+      this.shadowRoot.getElementById("acChip")?.classList.remove("visible");
+    });
 
     this.shadowRoot.getElementById("btnRange").addEventListener("click", () => {
       const steps = [15, 35, 60, 120];
@@ -676,12 +763,24 @@ class FlightWeatherRadarCard extends HTMLElement {
       const temp = wxState.attributes?.temperature;
       const unit = wxState.attributes?.temperature_unit || "°F";
       const wind = wxState.attributes?.wind_speed;
+      const windBearing = wxState.attributes?.wind_bearing;
       const windUnit = wxState.attributes?.wind_speed_unit || "mph";
-      const cond = String(wxState.state || "").replace(/-/g, " ");
-      this.shadowRoot.getElementById("wxTemp").textContent =
-        temp != null ? `${Math.round(temp)}${unit}` : "--°";
-      this.shadowRoot.getElementById("wxMeta").innerHTML =
-        `${cond || "Current"}<br>${wind != null ? `Wind ${Math.round(wind)} ${windUnit}` : "Local"}`;
+      const humidity = wxState.attributes?.humidity;
+      const cond = String(wxState.state || "").replace(/-/g, " ").replace(/partlycloudy/i, "partly cloudy");
+      const tempEl = this.shadowRoot.getElementById("wxTemp");
+      const condEl = this.shadowRoot.getElementById("wxCond");
+      const subEl = this.shadowRoot.getElementById("wxSub");
+      if (tempEl) tempEl.textContent = temp != null ? `${Math.round(temp)}${unit}` : "--°";
+      if (condEl) condEl.textContent = cond || "Local";
+      if (subEl) {
+        const parts = [];
+        if (wind != null) {
+          const dir = windBearing != null ? `${compassLabel(Number(windBearing))} ` : "Wind ";
+          parts.push(`${dir}${Math.round(wind)} ${windUnit}`);
+        }
+        if (humidity != null) parts.push(`${Math.round(humidity)}% RH`);
+        subEl.textContent = parts.join(" · ") || "Local";
+      }
     }
 
     const entityId = this._config.entity;
@@ -692,7 +791,7 @@ class FlightWeatherRadarCard extends HTMLElement {
         flightState.attributes?.ac ||
         flightState.attributes?.flights;
       if (Array.isArray(acRaw)) {
-        this._ingestAircraft(acRaw, "HA SENSOR");
+        this._ingestAircraft(acRaw, "HA LIVE");
       }
     }
   }
@@ -832,11 +931,16 @@ class FlightWeatherRadarCard extends HTMLElement {
                 const tempF = Math.round((tempC * 9) / 5 + 32);
                 const wMph = windKmh != null ? Math.round(windKmh * 0.621371) : null;
                 const gMph = gustKmh != null ? Math.round(gustKmh * 0.621371) : null;
-                const wStr = wMph != null
-                  ? `${compassLabel(windDir || 0)} ${wMph}${gMph ? "G" + gMph : ""} mph`
-                  : stationId;
-                this.shadowRoot.getElementById("wxTemp").textContent = `${tempF}°F`;
-                this.shadowRoot.getElementById("wxMeta").innerHTML = `${desc} (${stationId})<br>${wStr}`;
+                const rh = props.relativeHumidity?.value != null ? Math.round(props.relativeHumidity.value) : null;
+                const wParts = [];
+                if (wMph != null) wParts.push(`${compassLabel(windDir || 0)} ${wMph}${gMph ? "G" + gMph : ""} mph`);
+                if (rh != null) wParts.push(`${rh}% RH`);
+                const tempEl = this.shadowRoot.getElementById("wxTemp");
+                const condEl = this.shadowRoot.getElementById("wxCond");
+                const subEl = this.shadowRoot.getElementById("wxSub");
+                if (tempEl) tempEl.textContent = `${tempF}°F`;
+                if (condEl) condEl.textContent = desc;
+                if (subEl) subEl.textContent = wParts.join(" · ") || stationId;
                 return;
               }
             }
@@ -847,16 +951,20 @@ class FlightWeatherRadarCard extends HTMLElement {
 
     // 2. Fallback: Open-Meteo current observations
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`;
       const res = await fetch(url);
       if (!res.ok) return;
       const d = await res.json();
       const cur = d.current;
       if (cur) {
-        this.shadowRoot.getElementById("wxTemp").textContent = `${Math.round(cur.temperature_2m)}°F`;
+        const tempEl = this.shadowRoot.getElementById("wxTemp");
+        const condEl = this.shadowRoot.getElementById("wxCond");
+        const subEl = this.shadowRoot.getElementById("wxSub");
         const gust = cur.wind_gusts_10m ? `G${Math.round(cur.wind_gusts_10m)}` : "";
-        this.shadowRoot.getElementById("wxMeta").innerHTML =
-          `Open-Meteo<br>${compassLabel(cur.wind_direction_10m || 0)} ${Math.round(cur.wind_speed_10m)}${gust} mph`;
+        const rh = cur.relative_humidity_2m != null ? ` · ${Math.round(cur.relative_humidity_2m)}% RH` : "";
+        if (tempEl) tempEl.textContent = `${Math.round(cur.temperature_2m)}°F`;
+        if (condEl) condEl.textContent = "Current";
+        if (subEl) subEl.textContent = `${compassLabel(cur.wind_direction_10m || 0)} ${Math.round(cur.wind_speed_10m)}${gust} mph${rh}`;
       }
     } catch { /* silent */ }
   }
@@ -913,7 +1021,10 @@ class FlightWeatherRadarCard extends HTMLElement {
     this._feedError = null;
     this._lastPollTs = now;
 
-    if (!this._selectedHex || !parsed.some((p) => p.hex === this._selectedHex)) {
+    if (this._selectedHex && !parsed.some((p) => p.hex === this._selectedHex)) {
+      this._selectedHex = this._showSidebar ? (parsed[0]?.hex || null) : null;
+      this._userPickedHex = false;
+    } else if (!this._selectedHex && this._showSidebar) {
       this._selectedHex = parsed[0]?.hex || null;
     }
 
@@ -991,25 +1102,27 @@ class FlightWeatherRadarCard extends HTMLElement {
   }
 
   _updateStatusDot() {
-    const dot = this.shadowRoot.getElementById("liveDot");
-    if (!dot) return;
-    dot.classList.remove("demo", "err");
-    if (this._demoMode) dot.classList.add("demo");
-    else if (this._feedError && this._aircraft.length === 0) dot.classList.add("err");
+    for (const id of ["liveDot", "hudDot"]) {
+      const dot = this.shadowRoot.getElementById(id);
+      if (!dot) continue;
+      dot.classList.remove("demo", "err");
+      if (this._demoMode) dot.classList.add("demo");
+      else if (this._feedError && this._aircraft.length === 0) dot.classList.add("err");
+    }
   }
 
   _renderSidebarList() {
     const listEl = this.shadowRoot.getElementById("flightList");
     const countEl = this.shadowRoot.getElementById("acCount");
-    if (!listEl || !countEl) return;
-
     const unit = this._units;
     const conv = unit === "nm" ? MI_TO_NM : 1;
     const inRange = this._aircraft.filter((a) => a.distMi <= this._radiusMiles);
-    countEl.textContent = `${inRange.length} ACFT`;
+    if (countEl) countEl.textContent = `${inRange.length} ACFT`;
 
-    const sel = this._aircraft.find((a) => a.hex === this._selectedHex) || inRange[0] || null;
+    const sel = this._aircraft.find((a) => a.hex === this._selectedHex) || (this._showSidebar ? inRange[0] : null) || null;
     this._renderDetailBox(sel);
+
+    if (!listEl || !this._showSidebar) return;
 
     if (inRange.length === 0) {
       const msg = this._feedError || `No aircraft within ${Math.round(this._radiusMiles * conv)} ${unit}`;
@@ -1043,12 +1156,31 @@ class FlightWeatherRadarCard extends HTMLElement {
     listEl.querySelectorAll(".flight-row").forEach((el) => {
       el.addEventListener("click", () => {
         this._selectedHex = el.dataset.hex;
+        this._userPickedHex = true;
         this._renderSidebarList();
       });
     });
   }
 
   _renderDetailBox(ac) {
+    // Update tap-to-inspect bottom telemetry chip (shown only when user tapped an aircraft in sidebar-free mode)
+    const chip = this.shadowRoot.getElementById("acChip");
+    if (chip) {
+      if (!this._showSidebar && this._userPickedHex && ac) {
+        const unit = this._units;
+        const dist = (ac.distMi * (unit === "nm" ? MI_TO_NM : 1)).toFixed(1);
+        const altStr = ac.alt != null ? `${ac.alt.toLocaleString()} ft` : "--";
+        const spdStr = ac.gs != null ? `${ac.gs} kt` : "--";
+        const typeStr = ac.type ? `${ac.type} · ` : "";
+        this.shadowRoot.getElementById("chipCs").textContent = ac.callsign;
+        this.shadowRoot.getElementById("chipInfo").textContent =
+          `${typeStr}${altStr} · ${spdStr} · ${dist} ${unit} ${compassLabel(ac.bearing)} · HDG ${Math.round(ac.track)}°`;
+        chip.classList.add("visible");
+      } else {
+        chip.classList.remove("visible");
+      }
+    }
+
     const csEl = this.shadowRoot.getElementById("dCallsign");
     const typeEl = this.shadowRoot.getElementById("dType");
     const gridEl = this.shadowRoot.getElementById("dGrid");
@@ -1094,7 +1226,7 @@ class FlightWeatherRadarCard extends HTMLElement {
     const pxPerMile = outerR / this._radiusMiles;
 
     let best = null;
-    let bestD = 26;
+    let bestD = 30;
     for (const ac of this._aircraft) {
       const pt = this._latLonToPixel(ac.lat, ac.lon, cx, cy, pxPerMile);
       const d = Math.hypot(pt.x - mx, pt.y - my);
@@ -1102,6 +1234,11 @@ class FlightWeatherRadarCard extends HTMLElement {
     }
     if (best) {
       this._selectedHex = best.hex;
+      this._userPickedHex = true;
+      this._renderSidebarList();
+    } else if (!this._showSidebar && this._userPickedHex) {
+      this._userPickedHex = false;
+      this._selectedHex = null;
       this._renderSidebarList();
     }
   }
@@ -1594,13 +1731,18 @@ class FlightWeatherRadarCard extends HTMLElement {
 
     const hud = this.shadowRoot.getElementById("hudTL");
     if (hud) {
-      const { lat, lon } = this._getHomeCoords();
       const inRange = this._aircraft.filter((a) => a.distMi <= this._radiusMiles).length;
-      hud.innerHTML = `HOME ${lat.toFixed(3)}, ${lon.toFixed(3)}<br>${inRange} IN ${this._radiusMiles}MI · ${this._feedSource}`;
+      const totalVis = this._aircraft.length;
+      hud.innerHTML = `<strong>${inRange}</strong> IN ${this._radiusMiles}${this._units.toUpperCase()} · ${totalVis} TRACKED<br><span style="color:var(--r-muted)">${this._feedSource}</span>`;
     }
+    const nowDate = new Date();
     const clk = this.shadowRoot.getElementById("hudClock");
     if (clk) {
-      clk.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      clk.textContent = nowDate.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+    const dtEl = this.shadowRoot.getElementById("hudDate");
+    if (dtEl) {
+      dtEl.textContent = nowDate.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
     }
   }
 }
