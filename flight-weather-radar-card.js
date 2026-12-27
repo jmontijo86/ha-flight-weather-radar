@@ -13,7 +13,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.10.0";
+const CARD_VERSION = "1.10.1";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -2122,15 +2122,19 @@ class FlightWeatherRadarCard extends HTMLElement {
   }
 }
 
-customElements.define("flight-weather-radar-card", FlightWeatherRadarCard);
+if (!customElements.get("flight-weather-radar-card")) {
+  customElements.define("flight-weather-radar-card", FlightWeatherRadarCard);
+}
 
 window.customCards = window.customCards || [];
-window.customCards.push({
-  type: "flight-weather-radar-card",
-  name: "Flight Tracker & Weather Radar Card",
-  description: "Full-bleed 7-inch widescreen home airspace radar with Esri dark maps, phosphor sweep, live ADS-B traffic, and clutter-filtered NEXRAD weather.",
-  preview: true,
-});
+if (!window.customCards.some((c) => c && c.type === "flight-weather-radar-card")) {
+  window.customCards.push({
+    type: "flight-weather-radar-card",
+    name: "Flight Tracker & Weather Radar Card",
+    description: "Full-bleed 7-inch widescreen home airspace radar with Esri dark maps, phosphor sweep, live ADS-B traffic, and clutter-filtered NEXRAD weather.",
+    preview: true,
+  });
+}
 
 console.info(
   `%c FLIGHT-WEATHER-RADAR-CARD %c v${CARD_VERSION} `,
