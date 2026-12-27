@@ -13,7 +13,7 @@
  * - Multi-source ADS-B flight tracking (HA sensor -> local dump1090 -> OpenSky -> SIM Demo)
  */
 
-const CARD_VERSION = "1.8.0";
+const CARD_VERSION = "1.9.0";
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const EARTH_RADIUS_MI = 3958.7613;
@@ -51,7 +51,7 @@ const THEMES = {
     accent: "#38bdf8",
     tileFilter: "sepia(0.32) hue-rotate(176deg) saturate(1.9) brightness(0.76) contrast(1.28)",
     roadFilter: "sepia(1) saturate(3.2) hue-rotate(4deg) brightness(1.06) contrast(1.12)",
-    labelFilter: null,
+    labelFilter: "brightness(1.25) contrast(1.16)",
   },
   atc: {
     name: "ATC Green",
@@ -71,7 +71,7 @@ const THEMES = {
     accent: "#4ade80",
     tileFilter: "brightness(0.75) sepia(1) hue-rotate(85deg) saturate(1.5) contrast(1.2)",
     roadFilter: "sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.95)",
-    labelFilter: null,
+    labelFilter: "brightness(1.25) contrast(1.16)",
   },
   amber: {
     name: "Amber",
@@ -91,7 +91,7 @@ const THEMES = {
     accent: "#fbbf24",
     tileFilter: "brightness(0.8) sepia(1) hue-rotate(5deg) saturate(1.5) contrast(1.2)",
     roadFilter: "sepia(1) hue-rotate(8deg) saturate(2.8) brightness(1.05)",
-    labelFilter: null,
+    labelFilter: "brightness(1.25) contrast(1.16)",
   },
 };
 
@@ -244,27 +244,27 @@ function drawAirportMarker(ctx, x, y, apt, themeName) {
       ? "#60a5fa"
       : "#e879f9";
 
-  const r = isMajor ? 6.5 : isTower ? 5.0 : 4.2;
+  const r = isMajor ? 10.5 : isTower ? 8.0 : 6.8;
 
   ctx.save();
   ctx.translate(x, y);
 
   // Subtle dark halo behind symbol for readability over golden highways
-  ctx.fillStyle = "rgba(4, 8, 16, 0.78)";
+  ctx.fillStyle = "rgba(4, 8, 16, 0.82)";
   ctx.beginPath();
-  ctx.arc(0, 0, r + 2.2, 0, Math.PI * 2);
+  ctx.arc(0, 0, r + 3.0, 0, Math.PI * 2);
   ctx.fill();
 
   // Outer airport circle + 4 FAA sectional ticks (N/E/S/W)
   ctx.strokeStyle = col;
-  ctx.lineWidth = isMajor ? 1.8 : 1.4;
+  ctx.lineWidth = isMajor ? 2.5 : 2.0;
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.stroke();
 
   if (isTower) {
-    const tOut = r + 2.5;
-    ctx.lineWidth = isMajor ? 1.5 : 1.2;
+    const tOut = r + 3.8;
+    ctx.lineWidth = isMajor ? 2.2 : 1.8;
     ctx.beginPath();
     ctx.moveTo(0, -r); ctx.lineTo(0, -tOut);
     ctx.moveTo(0, r); ctx.lineTo(0, tOut);
@@ -273,9 +273,9 @@ function drawAirportMarker(ctx, x, y, apt, themeName) {
     ctx.stroke();
   }
 
-  // Crossed runway bars inside major/towered circles
+  // Crossed runway bars inside airport circle
   ctx.strokeStyle = isMajor ? "#ffffff" : col;
-  ctx.lineWidth = isMajor ? 1.4 : 1.1;
+  ctx.lineWidth = isMajor ? 2.0 : 1.6;
   const rw = r * 0.62;
   ctx.beginPath();
   ctx.moveTo(-rw, -rw * 0.35); ctx.lineTo(rw, rw * 0.35);
@@ -284,23 +284,41 @@ function drawAirportMarker(ctx, x, y, apt, themeName) {
   }
   ctx.stroke();
 
-  // Crisp IATA/FAA airport code pill below/right of symbol
+  // Bold IATA/FAA airport code pill (+ compact airport name for major hubs)
   const code = String(apt.code || "").toUpperCase();
   if (code) {
+    const shortName = isMajor && apt.name
+      ? String(apt.name).replace(/\bInternational\b/gi, "Intl").replace(/\bRegional\b/gi, "Reg").slice(0, 22)
+      : "";
     ctx.font = isMajor
-      ? "800 10px ui-monospace, SFMono-Regular, Menlo, monospace"
-      : "700 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ? "800 14px ui-monospace, SFMono-Regular, Menlo, monospace"
+      : "800 12.5px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const tw = ctx.measureText(code).width;
-    const py = r + 3.5;
-    ctx.fillStyle = "rgba(4, 8, 16, 0.84)";
-    ctx.fillRect(-tw / 2 - 3, py - 1, tw + 6, isMajor ? 12 : 11);
-    ctx.strokeStyle = isMajor ? col : "rgba(148, 163, 184, 0.3)";
-    ctx.lineWidth = 0.7;
-    ctx.strokeRect(-tw / 2 - 3, py - 1, tw + 6, isMajor ? 12 : 11);
+    const codeW = ctx.measureText(code).width;
+    let nameW = 0;
+    if (shortName) {
+      ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      nameW = ctx.measureText(shortName).width;
+    }
+    const pillW = Math.ceil(Math.max(codeW, nameW)) + 10;
+    const py = r + 5.0;
+    const ph = shortName ? 32 : (isMajor ? 18 : 16);
+    ctx.fillStyle = "rgba(4, 8, 16, 0.88)";
+    ctx.fillRect(-pillW / 2, py - 1.5, pillW, ph);
+    ctx.strokeStyle = isMajor ? col : "rgba(148, 163, 184, 0.45)";
+    ctx.lineWidth = isMajor ? 1.2 : 0.9;
+    ctx.strokeRect(-pillW / 2, py - 1.5, pillW, ph);
+    ctx.font = isMajor
+      ? "800 14px ui-monospace, SFMono-Regular, Menlo, monospace"
+      : "800 12.5px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.fillStyle = isMajor ? "#ffffff" : col;
-    ctx.fillText(code, 0, py + 0.5);
+    ctx.fillText(code, 0, py + 1);
+    if (shortName) {
+      ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = col;
+      ctx.fillText(shortName, 0, py + 17);
+    }
   }
   ctx.restore();
 }
@@ -570,18 +588,18 @@ class FlightWeatherRadarCard extends HTMLElement {
           text-shadow: 0 1px 3px rgba(0,0,0,0.95);
         }
         .scope-hud-tl {
-          top: 8px; left: 8px; color: var(--r-text);
-          font-size: 10.5px; line-height: 1.35;
-          background: rgba(4, 8, 16, 0.78); border: 1px solid var(--r-border);
-          padding: 5px 8px; border-radius: 8px; backdrop-filter: blur(5px);
-          display: flex; align-items: center; gap: 6px;
+          top: 10px; left: 10px; color: var(--r-text);
+          font-size: 13px; font-weight: 700; line-height: 1.35;
+          background: rgba(4, 8, 16, 0.84); border: 1px solid var(--r-border);
+          padding: 7px 11px; border-radius: 9px; backdrop-filter: blur(5px);
+          display: flex; align-items: center; gap: 8px;
         }
         .hud-dot {
-          width: 7px; height: 7px; border-radius: 50%;
-          background: #22c55e; box-shadow: 0 0 7px #22c55e; flex-shrink: 0;
+          width: 9px; height: 9px; border-radius: 50%;
+          background: #22c55e; box-shadow: 0 0 8px #22c55e; flex-shrink: 0;
         }
-        .hud-dot.demo { background: #f59e0b; box-shadow: 0 0 7px #f59e0b; }
-        .hud-dot.err { background: #ef4444; box-shadow: 0 0 7px #ef4444; }
+        .hud-dot.demo { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+        .hud-dot.err { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
 
         /* Upper-Right Time, Date & Weather HUD Card (large high-contrast for 7" ATM0700D4) */
         .scope-hud-tr {
@@ -628,38 +646,39 @@ class FlightWeatherRadarCard extends HTMLElement {
         }
 
         .scope-hud-bl {
-          bottom: 8px; left: 8px; display: flex; align-items: center; gap: 6px;
-          font-size: 10px;
-          background: rgba(4,8,16,0.82); padding: 4px 8px; border-radius: 7px;
+          bottom: 10px; left: 10px; display: flex; align-items: center; gap: 7px;
+          font-size: 11.5px; font-weight: 700;
+          background: rgba(4,8,16,0.85); padding: 5px 10px; border-radius: 8px;
           border: 1px solid var(--r-border); backdrop-filter: blur(4px);
         }
         .scope-hud-br {
-          bottom: 8px; right: 8px; display: flex; align-items: center; gap: 6px;
-          background: rgba(4,8,16,0.82); padding: 4px 8px; border-radius: 7px;
-          border: 1px solid var(--r-border); backdrop-filter: blur(4px); font-size: 9.5px;
+          bottom: 10px; right: 10px; display: flex; align-items: center; gap: 8px;
+          background: rgba(4,8,16,0.85); padding: 5px 10px; border-radius: 8px;
+          border: 1px solid var(--r-border); backdrop-filter: blur(4px);
+          font-size: 11.5px; font-weight: 700;
         }
-        .alt-key { display: inline-flex; align-items: center; gap: 3px; color: var(--r-text); }
-        .alt-dot { width: 6.5px; height: 6.5px; border-radius: 50%; display: inline-block; }
+        .alt-key { display: inline-flex; align-items: center; gap: 4px; color: var(--r-text); }
+        .alt-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
         .dbz-bar {
-          width: 60px; height: 6.5px; border-radius: 4px;
+          width: 68px; height: 8px; border-radius: 4px;
           background: linear-gradient(90deg, #00e400, #00a800, #ffff00, #ff8c00, #ff0000, #c800ff);
         }
 
-        /* Compact tap-to-inspect selected aircraft chip (bottom-center) */
+        /* Bold tap-to-inspect selected aircraft / airport telemetry chip (bottom-center) */
         .ac-chip {
-          position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%);
-          display: none; align-items: center; gap: 8px;
-          background: rgba(4, 10, 20, 0.90); border: 1px solid var(--r-accent);
-          border-radius: 8px; padding: 5px 10px;
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
-          color: var(--r-text); white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+          position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%);
+          display: none; align-items: center; gap: 10px;
+          background: rgba(4, 10, 20, 0.92); border: 1.5px solid var(--r-accent);
+          border-radius: 10px; padding: 8px 14px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 700;
+          color: var(--r-text); white-space: nowrap; box-shadow: 0 6px 20px rgba(0,0,0,0.65);
           z-index: 4;
         }
         .ac-chip.visible { display: flex; }
-        .ac-chip-cs { font-weight: 800; color: var(--r-accent); font-size: 12.5px; }
+        .ac-chip-cs { font-weight: 800; color: var(--r-accent); font-size: 16px; }
         .ac-chip-close {
           background: transparent; border: none; color: var(--r-muted);
-          padding: 0 2px; min-height: auto; font-size: 13px; cursor: pointer;
+          padding: 0 4px; min-height: auto; font-size: 16px; cursor: pointer;
         }
 
         .sidebar {
@@ -1477,17 +1496,19 @@ class FlightWeatherRadarCard extends HTMLElement {
     return entry;
   }
 
-  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha, filterClutter = false) {
+  _drawTileLayer(ctx, cx, cy, outerR, urlBuilder, cache, filter, alpha, filterClutter = false, zoomBias = 0) {
     const { lat, lon } = this._getHomeCoords();
     const milesPerPixel = this._radiusMiles / outerR;
     const metersPerPixel = milesPerPixel * 1609.344;
     const idealZoom = Math.log2(
       (156543.03392 * Math.cos(lat * DEG2RAD)) / Math.max(1, metersPerPixel)
     );
-    // For basemap/road/label tiles use Math.ceil so tiles are never upscaled/fuzzy; keep NEXRAD at Math.round
+    // Base/roads use Math.ceil (zero upscaling); label layers pass zoomBias=-1 for large readable city names
     const z = filterClutter
       ? Math.max(4, Math.min(10, Math.round(idealZoom)))
-      : Math.max(4, Math.min(12, Math.ceil(idealZoom)));
+      : zoomBias < 0
+      ? Math.max(4, Math.min(9, Math.floor(idealZoom) + zoomBias + 1))
+      : Math.max(4, Math.min(12, Math.ceil(idealZoom) + zoomBias));
     const tileMetersPerPx = (156543.03392 * Math.cos(lat * DEG2RAD)) / 2 ** z;
     const tilePxOnCanvas = 256 * (tileMetersPerPx / metersPerPixel);
     const centerTile = latLonToTileFloat(lat, lon, z);
@@ -1583,10 +1604,11 @@ class FlightWeatherRadarCard extends HTMLElement {
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
           this._tileCache, t.roadFilter, 0.74
         );
+        // Larger city & place labels (1 zoom tier lower than roads so town names read boldly on 7" screens)
         this._drawTileLayer(
           ctx, cx, cy, outerR,
           (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
-          this._tileCache, t.labelFilter, 0.92
+          this._tileCache, t.labelFilter, 0.96, false, -1
         );
       }
     }
@@ -1662,7 +1684,7 @@ class FlightWeatherRadarCard extends HTMLElement {
       this._radiusMiles === 120 ? [30, 60, 90, 120] :
       [this._radiusMiles * 0.25, this._radiusMiles * 0.5, this._radiusMiles * 0.75, this._radiusMiles];
 
-    ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "800 12.5px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
@@ -1679,11 +1701,13 @@ class FlightWeatherRadarCard extends HTMLElement {
       ctx.setLineDash([]);
 
       // Place distance labels along the upper-north spoke (shifted down slightly at outer ring if near top edge)
-      const labelY = Math.max(24, cy - r);
-      ctx.fillStyle = "rgba(4,8,16,0.82)";
-      ctx.fillRect(cx - 20, labelY - 6.5, 40, 13);
+      const labelY = Math.max(28, cy - r);
+      const lbl = `${distVal}${unit}`;
+      const lw = Math.max(46, ctx.measureText(lbl).width + 10);
+      ctx.fillStyle = "rgba(4,8,16,0.86)";
+      ctx.fillRect(cx - lw / 2, labelY - 8.5, lw, 17);
       ctx.fillStyle = isOuter ? t.accent : t.text;
-      ctx.fillText(`${distVal}${unit}`, cx, labelY);
+      ctx.fillText(lbl, cx, labelY);
     });
 
     // In full-bleed rectangular mode, add subtle extended range rings into the wide left/right margins
@@ -1700,12 +1724,14 @@ class FlightWeatherRadarCard extends HTMLElement {
         ctx.stroke();
         ctx.setLineDash([]);
         // Put extended distance pill on right horizontal axis if it fits cleanly
-        if (cx + r < this._w - 28) {
+        if (cx + r < this._w - 34) {
           const distVal = Math.round(extMi * conv);
-          ctx.fillStyle = "rgba(4,8,16,0.75)";
-          ctx.fillRect(cx + r - 19, cy - 6.5, 38, 13);
+          const lbl = `${distVal}${unit}`;
+          const lw = Math.max(44, ctx.measureText(lbl).width + 10);
+          ctx.fillStyle = "rgba(4,8,16,0.80)";
+          ctx.fillRect(cx + r - lw / 2, cy - 8.5, lw, 17);
           ctx.fillStyle = t.muted;
-          ctx.fillText(`${distVal}${unit}`, cx + r, cy);
+          ctx.fillText(lbl, cx + r, cy);
         }
       }
 
@@ -1723,18 +1749,18 @@ class FlightWeatherRadarCard extends HTMLElement {
       }
 
       const cardinals = [
-        { lbl: "N", x: cx, y: 11 },
-        { lbl: "S", x: cx, y: this._h - 11 },
-        { lbl: "W", x: 12, y: cy },
-        { lbl: "E", x: this._w - 12, y: cy },
+        { lbl: "N", x: cx, y: 12 },
+        { lbl: "S", x: cx, y: this._h - 12 },
+        { lbl: "W", x: 14, y: cy },
+        { lbl: "E", x: this._w - 14, y: cy },
       ];
-      ctx.font = "800 10px ui-monospace, monospace";
+      ctx.font = "800 13px ui-monospace, monospace";
       for (const c of cardinals) {
-        ctx.fillStyle = "rgba(4,8,16,0.82)";
-        ctx.fillRect(c.x - 9, c.y - 7, 18, 14);
+        ctx.fillStyle = "rgba(4,8,16,0.86)";
+        ctx.fillRect(c.x - 11, c.y - 9, 22, 18);
         ctx.strokeStyle = t.border;
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(c.x - 9, c.y - 7, 18, 14);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(c.x - 11, c.y - 9, 22, 18);
         ctx.fillStyle = t.accent;
         ctx.fillText(c.lbl, c.x, c.y);
       }
@@ -1753,10 +1779,10 @@ class FlightWeatherRadarCard extends HTMLElement {
         ctx.stroke();
 
         if (isMajor) {
-          const labelR = outerR + 15.5;
+          const labelR = outerR + 16.5;
           const isCard = deg % 90 === 0;
           const lbl = deg === 0 ? "N" : deg === 90 ? "E" : deg === 180 ? "S" : deg === 270 ? "W" : String(deg).padStart(3, "0");
-          ctx.font = isCard ? "800 11.5px ui-monospace, monospace" : "600 9px ui-monospace, monospace";
+          ctx.font = isCard ? "800 13px ui-monospace, monospace" : "700 10.5px ui-monospace, monospace";
           ctx.fillStyle = isCard ? t.accent : t.muted;
           ctx.fillText(lbl, cx + Math.cos(rad) * labelR, cy + Math.sin(rad) * labelR);
         }
@@ -1774,17 +1800,17 @@ class FlightWeatherRadarCard extends HTMLElement {
     ctx.globalAlpha = 1;
 
     ctx.strokeStyle = t.home;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(cx - 10, cy); ctx.lineTo(cx - 4, cy);
-    ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 10, cy);
-    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy - 4);
-    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + 10);
+    ctx.moveTo(cx - 11, cy); ctx.lineTo(cx - 4.5, cy);
+    ctx.moveTo(cx + 4.5, cy); ctx.lineTo(cx + 11, cy);
+    ctx.moveTo(cx, cy - 11); ctx.lineTo(cx, cy - 4.5);
+    ctx.moveTo(cx, cy + 4.5); ctx.lineTo(cx, cy + 11);
     ctx.stroke();
     ctx.fillStyle = t.home;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 4.5); ctx.lineTo(cx + 4.5, cy);
-    ctx.lineTo(cx, cy + 4.5); ctx.lineTo(cx - 4.5, cy);
+    ctx.moveTo(cx, cy - 5); ctx.lineTo(cx + 5, cy);
+    ctx.lineTo(cx, cy + 5); ctx.lineTo(cx - 5, cy);
     ctx.closePath();
     ctx.fill();
 
@@ -1827,8 +1853,8 @@ class FlightWeatherRadarCard extends HTMLElement {
           else ctx.lineTo(p.x, p.y);
         });
         ctx.strokeStyle = col;
-        ctx.globalAlpha = isSelected ? 0.78 : 0.35 + bloom * 0.25;
-        ctx.lineWidth = isSelected ? 2.1 : 1.3;
+        ctx.globalAlpha = isSelected ? 0.82 : 0.40 + bloom * 0.25;
+        ctx.lineWidth = isSelected ? 2.4 : 1.5;
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
@@ -1836,10 +1862,10 @@ class FlightWeatherRadarCard extends HTMLElement {
       // Velocity leader vector
       if (ac.gs && ac.gs > 40) {
         const hdgRad = (ac.track || 0) * DEG2RAD;
-        const vecLen = Math.min(24, Math.max(9, (ac.gs / 500) * 20));
+        const vecLen = Math.min(28, Math.max(11, (ac.gs / 500) * 24));
         ctx.strokeStyle = col;
-        ctx.globalAlpha = 0.62;
-        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.68;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(pt.x, pt.y);
         ctx.lineTo(pt.x + Math.sin(hdgRad) * vecLen, pt.y - Math.cos(hdgRad) * vecLen);
@@ -1849,18 +1875,18 @@ class FlightWeatherRadarCard extends HTMLElement {
 
       if (bloom > 0.15) {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 8 + (1 - bloom) * 12, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, 10 + (1 - bloom) * 14, 0, Math.PI * 2);
         ctx.strokeStyle = col;
         ctx.globalAlpha = bloom * 0.65;
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
 
       if (isSelected) {
-        const s = 15, b = 5;
+        const s = 18, b = 6;
         ctx.strokeStyle = t.accent;
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
         ctx.moveTo(pt.x - s, pt.y - s + b); ctx.lineTo(pt.x - s, pt.y - s); ctx.lineTo(pt.x - s + b, pt.y - s);
         ctx.moveTo(pt.x + s - b, pt.y - s); ctx.lineTo(pt.x + s, pt.y - s); ctx.lineTo(pt.x + s, pt.y - s + b);
@@ -1872,37 +1898,66 @@ class FlightWeatherRadarCard extends HTMLElement {
       ctx.save();
       ctx.translate(pt.x, pt.y);
       ctx.rotate((ac.track || 0) * DEG2RAD);
-      ctx.scale(1.18, 1.18);
+      ctx.scale(1.42, 1.42);
       ctx.shadowColor = col;
-      ctx.shadowBlur = isSelected ? 11 : 4 + 7 * bloom;
+      ctx.shadowBlur = isSelected ? 12 : 5 + 7 * bloom;
       drawAircraftIcon(ctx, ac.cat, col);
       ctx.restore();
 
       if (this._showLabels || isSelected) {
-        const altK = ac.alt != null ? `${Math.round(ac.alt / 100)}` : "--";
-        const label = `${ac.callsign} FL${altK.padStart(3, "0")}`;
-        ctx.font = isSelected
-          ? "700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace"
-          : "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const trend = ac.vrate > 300 ? "↑" : ac.vrate < -300 ? "↓" : "";
+        const line1 = `${ac.callsign}${trend ? " " + trend : ""}`;
+        const altStr =
+          ac.alt == null ? "--"
+          : ac.alt >= 10000 ? `${(ac.alt / 1000).toFixed(1)}k`
+          : `${ac.alt.toLocaleString()}ft`;
+        const spdStr = ac.gs != null ? `${ac.gs}kt` : "";
+        const line2 = spdStr ? `${altStr} · ${spdStr}` : altStr;
+
+        const f1 = isSelected
+          ? "800 14px ui-monospace, SFMono-Regular, Menlo, monospace"
+          : "800 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const f2 = isSelected
+          ? "700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace"
+          : "700 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+
         ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        const tw = ctx.measureText(label).width;
-        const flipLeft = pt.x + 13 + tw + 10 > this._w;
-        const lx = flipLeft ? pt.x - 13 - (tw + 7) : pt.x + 13;
-        const ly = Math.max(12, Math.min(this._h - 12, pt.y - 9));
-        ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.45)";
-        ctx.lineWidth = 0.9;
+        ctx.textBaseline = "top";
+        ctx.font = f1;
+        const w1 = ctx.measureText(line1).width;
+        ctx.font = f2;
+        const w2 = ctx.measureText(line2).width;
+        const boxW = Math.ceil(Math.max(w1, w2)) + 12;
+        const boxH = isSelected ? 34 : 31;
+        const gap = 16;
+        const flipLeft = pt.x + gap + boxW + 6 > this._w;
+        const lx = flipLeft ? Math.max(4, pt.x - gap - boxW) : Math.min(this._w - boxW - 4, pt.x + gap);
+        const ly = Math.max(6, Math.min(this._h - boxH - 6, pt.y - boxH / 2 - 4));
+
+        // Leader line from aircraft to ATC data block
+        ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.58)";
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(flipLeft ? pt.x - 6 : pt.x + 6, pt.y - 4);
-        ctx.lineTo(flipLeft ? lx + tw + 7 : lx, ly);
+        ctx.moveTo(flipLeft ? pt.x - 8 : pt.x + 8, pt.y - 3);
+        ctx.lineTo(flipLeft ? lx + boxW : lx, ly + boxH / 2);
         ctx.stroke();
-        ctx.fillStyle = "rgba(4, 8, 16, 0.88)";
-        ctx.fillRect(lx, ly - 7, tw + 7, 14);
-        ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.28)";
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(lx, ly - 7, tw + 7, 14);
+
+        // High-contrast dark data block
+        ctx.fillStyle = "rgba(4, 8, 16, 0.90)";
+        ctx.fillRect(lx, ly, boxW, boxH);
+        ctx.strokeStyle = isSelected ? t.accent : "rgba(148,163,184,0.40)";
+        ctx.lineWidth = isSelected ? 1.4 : 1;
+        ctx.strokeRect(lx, ly, boxW, boxH);
+
+        // Line 1: Bold callsign + climb/descent indicator
+        ctx.font = f1;
         ctx.fillStyle = isSelected ? "#ffffff" : col;
-        ctx.fillText(label, lx + 3.5, ly);
+        ctx.fillText(line1, lx + 6, ly + 3);
+
+        // Line 2: Altitude + groundspeed
+        ctx.font = f2;
+        ctx.fillStyle = isSelected ? t.accent : "#e2e8f0";
+        ctx.fillText(line2, lx + 6, ly + (isSelected ? 19 : 17));
       }
     }
 
